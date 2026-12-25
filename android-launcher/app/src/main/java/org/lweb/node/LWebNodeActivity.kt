@@ -210,24 +210,26 @@ class LWebNodeActivity : Activity() {
             return
         }
         if (requestCode == BLE_PERMISSION_REQUEST) {
-            val denied = grantResults.any { it != PackageManager.PERMISSION_GRANTED }
-            if (denied) {
-                status.text = "Bluetooth permissions are required for the LWeb BLE node. Grant them and start again."
-                return
-            }
-            startLWebHost()
+            val deniedPermissions = permissions.zip(grantResults.toList())
+                .filter { (_, result) -> result != PackageManager.PERMISSION_GRANTED }
+                .map { (permission, _) -> permission }
+            val note = if (deniedPermissions.isEmpty()) null else
+                "Permission denied for " + deniedPermissions.joinToString() +
+                    "; the node will still start and unavailable transports will report their own status."
+            startLWebHost(note)
         }
     }
 
-    private fun startLWebHost() {
+    private fun startLWebHost(permissionNote: String? = null) {
         ownTailnetAddress = TailnetAddress.find()
         val serviceIntent = Intent(this, LWebHostService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
         else startService(serviceIntent)
-        status.text = ownTailnetAddress?.let {
+        val startupStatus = ownTailnetAddress?.let {
             "Starting this phone's LWeb node. Local RP13/resource services start independently; Tailscale access is available at " +
                 it + ":" + LWebHostService.PORT + " when connected."
         } ?: "Starting this phone's LWeb node locally. Tailscale is optional; BLE, USB and supported Wi-Fi Aware transports can run without it."
+        status.text = listOfNotNull(startupStatus, permissionNote).joinToString("\n")
     }
 
     private fun connectUsbBoard() {
