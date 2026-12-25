@@ -14,7 +14,7 @@ import java.security.spec.X509EncodedKeySpec
  * reboots; uninstall/data-clear removes it unless separately backed up.
  */
 class MeshSqliteStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "phonemesh_adapter.db", null, 3) {
+    SQLiteOpenHelper(context.applicationContext, "phonemesh_adapter.db", null, 4) {
 
     companion object {
         const val REPLAY_WINDOW_MS = 300_000L
@@ -56,11 +56,13 @@ class MeshSqliteStore(context: Context) :
                 queued_at_ms INTEGER NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0,
                 priority INTEGER NOT NULL DEFAULT 0,
-                next_attempt_ms INTEGER NOT NULL DEFAULT 0
+                next_attempt_ms INTEGER NOT NULL DEFAULT 0,
+                expires_at_ms INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX frame_queue_priority ON frame_queue(priority DESC, id ASC)")
         db.execSQL("CREATE INDEX frame_queue_retry ON frame_queue(transport, next_attempt_ms, priority DESC, id ASC)")
+        db.execSQL("CREATE INDEX frame_queue_expiry ON frame_queue(expires_at_ms)")
     }
 
     private fun createHopLedger(db: SQLiteDatabase) {
@@ -87,6 +89,11 @@ class MeshSqliteStore(context: Context) :
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE frame_queue ADD COLUMN next_attempt_ms INTEGER NOT NULL DEFAULT 0")
             db.execSQL("CREATE INDEX frame_queue_retry ON frame_queue(transport, next_attempt_ms, priority DESC, id ASC)")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE frame_queue ADD COLUMN expires_at_ms INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE frame_queue SET expires_at_ms = queued_at_ms + 86400000 WHERE expires_at_ms = 0")
+            db.execSQL("CREATE INDEX frame_queue_expiry ON frame_queue(expires_at_ms)")
         }
     }
 
@@ -151,11 +158,13 @@ class MeshSqliteStore(context: Context) :
     }
 
     @Synchronized
-    fun enqueue(peerId: String, transport: String, frame: ByteArray, nowMs: Long, priority: Int = 0): Long {
+    fun enqueue(peerId: String, transport: String, frame: ByteArray, nowMs: Long, priority: Int = 0, expiresAtMs: Long = nowMs + 86_400_000L): Long {
         require(Rp13MnpContract.isValidWireFrame(frame))
+        require(expiresAtMs > nowMs) { "Queued frame expiry must be in the future" }
         val values = ContentValues().apply {
             put("peer_id", peerId); put("transport", transport); put("frame", frame)
             put("queued_at_ms", nowMs); put("priority", priority.coerceIn(0, 1))
+            put("expires_at_ms", expiresAtMs)
         }
         return writableDatabase.insertOrThrow("frame_queue", null, values)
     }
@@ -166,10 +175,11 @@ class MeshSqliteStore(context: Context) :
     )
 
     @Synchronized
-    fun nextQueued(transport: String, limit: Int = 64, nowMs: Long = System.currentTimeMillis()): List<QueuedFrame> =
-        readableDatabase.query(
+    fun nextQueued(transport: String, limit: Int = 64, nowMs: Long = System.currentTimeMillis()): List<QueuedFrame> {
+        writableDatabase.delete("frame_queue", "expires_at_ms <= ?", arrayOf(nowMs.toString()))
+        return readableDatabase.query(
             "frame_queue", arrayOf("id", "peer_id", "transport", "frame", "queued_at_ms", "attempts", "priority"),
-            "transport=? AND next_attempt_ms<=?", arrayOf(transport, nowMs.toString()), null, null, "priority DESC, id ASC",
+            "transport=? AND next_attempt_ms<=? AND expires_at_ms>?", arrayOf(transport, nowMs.toString(), nowMs.toString()), null, null, "priority DESC, id ASC",
             limit.coerceIn(1, 256).toString()
         ).use { c ->
             buildList {
@@ -179,6 +189,7 @@ class MeshSqliteStore(context: Context) :
                 ))
             }
         }
+    }
 
     @Synchronized
     fun removeQueued(id: Long) {
@@ -232,6 +243,7 @@ class MeshSqliteStore(context: Context) :
                         put("peer_id", peerId); put("transport", transport)
                         put("frame", outboundFrame); put("queued_at_ms", lastSeenUnix * 1000L)
                         put("priority", priority)
+                        put("expires_at_ms", expiresUnix * 1000L)
                     }
                     db.insertOrThrow("frame_queue", null, queued)
                 }
