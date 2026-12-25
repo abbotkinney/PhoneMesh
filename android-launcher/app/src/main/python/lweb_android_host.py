@@ -16,6 +16,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
 
 from gen_anchors import MIN_LAT, MAX_LAT, MIN_LON, MAX_LON, build_anchor_grid
 from lweb_resource_engine import LWebResourceEngine, ResolvePolicy
@@ -164,7 +165,12 @@ class _Handler(BaseHTTPRequestHandler):
                 stats = _library.stats() if _library is not None else {}
                 node_count = len(_map_runtime.snapshot()["nodes"]) if _map_runtime else 0
                 map_revision = _map_runtime.revision if _map_runtime else 0
-            engine_ready = _rp13_engine is not None and _resource_engine is not None and _map_runtime is not None
+                engine_ready = _rp13_engine is not None and _resource_engine is not None and _map_runtime is not None
+            try:
+                with urlopen("http://127.0.0.1:8766/v1/status", timeout=0.5) as response:
+                    native_status = json.loads(response.read().decode("utf-8"))
+            except Exception as error:
+                native_status = {"bridge_running": False, "error": type(error).__name__}
             self._send(200, _json_bytes({
                 "service": "lweb-resource-node", "api": 1,
                 "status": "engine_ready" if engine_ready else "unavailable",
@@ -174,9 +180,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "map_runtime": "ready" if _map_runtime is not None else "unavailable",
                 "map_revision": map_revision, "node_count": node_count,
                 "local_node_id": _local_node_id,
-                "ble_transport": "not_reported_by_android_service",
-                "transport_status": "not_included_in_python_health",
-                "native_transport_status_endpoint": "127.0.0.1:8766/v1/status",
+                "native_transports": native_status,
                 "ble_peer_authentication": "not_implemented",
                 "resource_publisher_verification": "disabled_no_verifier_configured",
                 "resource_slot_bindings": "not_configured",
