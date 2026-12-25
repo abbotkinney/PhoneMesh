@@ -170,7 +170,7 @@ class LauncherActivity : Activity() {
             "USB CDC: SLIP-framed 13-byte RP13 serial transport connected; board firmware must speak the repository's SLIP serial contract.",
             "Opus voice: recording, CID storage, chunked BLE send/receive, and playback are connected; microphone permission is requested only when recording.",
             "Topology: RP13 map runtime is connected; Android MNP forwarding currently uses directly connected BLE neighbors, not full topology-selected routes.",
-            "Wi-Fi Aware: not yet connected.",
+            "Wi-Fi Aware: discovery and 13-byte RP13 message transport are connected when supported and permissioned; no voice channel or MNP forwarding over Aware yet.",
             "VPN/TUN forwarding: not yet connected.",
             "RP13E production authentication: not yet connected; the imported Android host still uses its development unsigned namespace."
         ).joinToString("\n\n")
