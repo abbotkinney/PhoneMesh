@@ -60,6 +60,7 @@ class MeshSqliteStore(context: Context) :
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX frame_queue_priority ON frame_queue(priority DESC, id ASC)")
+        db.execSQL("CREATE INDEX frame_queue_retry ON frame_queue(transport, next_attempt_ms, priority DESC, id ASC)")
     }
 
     private fun createHopLedger(db: SQLiteDatabase) {
