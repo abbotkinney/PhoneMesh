@@ -26,12 +26,37 @@ class OpusResourceStoreTest {
         context.deleteDatabase(OpusResourceStore.DATABASE_NAME)
     }
 
-    private fun validOggOpus(): ByteArray = ByteArray(80).apply {
-        this[0] = 0x4f
-        this[1] = 0x67
-        this[2] = 0x67
-        this[3] = 0x53
-        "OpusHead".toByteArray(Charsets.US_ASCII).copyInto(this, 28)
+    private fun validOggOpus(): ByteArray {
+        val packet = ByteArray(19).apply {
+            "OpusHead".toByteArray(Charsets.US_ASCII).copyInto(this, 0)
+            this[8] = 1 // OpusHead version
+            this[9] = 1 // mono
+            this[18] = 0 // mapping family 0
+        }
+        val page = ByteArray(47).apply {
+            "OggS".toByteArray(Charsets.US_ASCII).copyInto(this, 0)
+            this[4] = 0
+            this[5] = 0x06 // BOS + EOS
+            this[14] = 1 // stream serial
+            this[26] = 1 // one lacing value
+            this[27] = packet.size.toByte()
+            packet.copyInto(this, 28)
+        }
+        val crc = oggCrc(page)
+        for (i in 0..3) page[22 + i] = (crc ushr (8 * i)).toByte()
+        return page
+    }
+
+    private fun oggCrc(page: ByteArray): Int {
+        var crc = 0
+        for (byte in page) {
+            crc = crc xor ((byte.toInt() and 0xff) shl 24)
+            repeat(8) {
+                crc = if ((crc and Int.MIN_VALUE) != 0)
+                    (crc shl 1) xor 0x04c11db7 else crc shl 1
+            }
+        }
+        return crc
     }
 
     @Test fun savesAndReloadsBlobByVerifiedSha256() {
@@ -55,6 +80,11 @@ class OpusResourceStoreTest {
         val second = store.saveVerifiedOgg(bytes, 110L, 20L)!!
         assertEquals(first, second)
         assertArrayEquals(bytes, store.loadVerifiedOgg(second, 111L))
+    }
+
+    @Test fun rejectsOggPageWithInvalidChecksum() {
+        val corrupt = validOggOpus().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        assertNull(store.saveVerifiedOgg(corrupt, 100L))
     }
 
     @Test fun rejectsMalformedHashInvalidTtlOversizeAndNonOggInput() {
