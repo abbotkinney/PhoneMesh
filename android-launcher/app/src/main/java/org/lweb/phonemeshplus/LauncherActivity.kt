@@ -101,7 +101,7 @@ class LauncherActivity : Activity() {
 
         accentInput = EditText(this).apply {
             hint = "Custom accent #RRGGBB"
-            singleLine = true
+            isSingleLine = true
             setTextColor(0xff202428.toInt())
             setHintTextColor(0xff687078.toInt())
             textSize = 14f
