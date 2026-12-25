@@ -58,8 +58,19 @@ class Rp13MnpBleRouter(context: Context, private val ble: BleRp13Transport) {
             connection.setRequestProperty("X-LWeb-Transport-Peer", peerId)
             connection.setFixedLengthStreamingMode(frame.size)
             connection.outputStream.use { it.write(frame) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                android.util.Log.w("LWebMNP", "RP13 engine rejected frame: HTTP " + code)
+                return Rp13FrameAdmission(false)
+            }
+            val json = JSONObject(response)
+            val storedCid = CidResourceStore.persistVerifiedResponse(context, response)
+            val declaredCid = json.optString("expected_resource_cid").takeIf { it.isNotBlank() }
+            if (declaredCid != null && storedCid != declaredCid.lowercase()) {
+                android.util.Log.w("LWebMNP", "Resource CID was not independently stored and verified")
+            }
             Rp13FrameAdmission(
                 json.optBoolean("accepted", false),
                 json.optString("expected_resource_cid").takeIf { it.isNotBlank() }
