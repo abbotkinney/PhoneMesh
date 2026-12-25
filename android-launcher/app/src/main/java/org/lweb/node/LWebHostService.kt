@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import java.net.HttpURLConnection
+import java.net.URL
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
@@ -15,11 +17,13 @@ class LWebHostService : Service() {
         const val CHANNEL_ID = "lweb-node"
         const val NOTIFICATION_ID = 1301
         const val PORT = 8765
+        const val EXTRA_USB_DEVICE_NAME = "org.lweb.node.USB_DEVICE_NAME"
     }
 
     private var bleTransport: BleRp13Transport? = null
     private var localBridge: LocalRp13BridgeServer? = null
     private var mnpRouter: Rp13MnpBleRouter? = null
+    private var usbTransport: UsbCdcRp13Transport? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -42,6 +46,17 @@ class LWebHostService : Service() {
             val result = Python.getInstance().getModule("lweb_android_host").callAttr(
                 "start_server", filesDir.absolutePath, address, PORT
             ).toString()
+            intent?.getStringExtra(EXTRA_USB_DEVICE_NAME)?.let { deviceName ->
+                try {
+                    usbTransport?.stop()
+                    val serial = UsbCdcRp13Transport(this, deviceName, ::postUsbFrame)
+                    serial.start()
+                    usbTransport = serial
+                } catch (usbError: Exception) {
+                    usbTransport = null
+                    updateNotification("LWeb node " + result + " · USB CDC unavailable: " + (usbError.message ?: "device error"))
+                }
+            }
             try {
                 bleTransport?.stop()
                 val transport = BleRp13Transport(this)
@@ -79,6 +94,8 @@ class LWebHostService : Service() {
         bleTransport?.onMnpFrameReceived = null
         try { mnpRouter?.close() } catch (_: Exception) { }
         mnpRouter = null
+        try { usbTransport?.stop() } catch (_: Exception) { }
+        usbTransport = null
         try { bleTransport?.stop() } catch (_: Exception) { }
         bleTransport = null
         try {
@@ -87,6 +104,24 @@ class LWebHostService : Service() {
             }
         } catch (_: Exception) { }
         super.onDestroy()
+    }
+
+    private fun postUsbFrame(frame: ByteArray) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL("http://127.0.0.1:8765/v1/rp13/frame").openConnection() as HttpURLConnection
+            connection.connectTimeout = 2500
+            connection.readTimeout = 2500
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.setFixedLengthStreamingMode(frame.size)
+            connection.outputStream.use { it.write(frame) }
+            val code = connection.responseCode
+            if (code !in 200..299) android.util.Log.w("LWebUSB", "RP13 serial frame rejected: HTTP " + code)
+        } catch (error: Exception) {
+            android.util.Log.w("LWebUSB", "Could not submit USB CDC RP13 frame", error)
+        } finally { connection?.disconnect() }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
