@@ -268,7 +268,7 @@ class LWebNodeActivity : Activity() {
     private fun beginVoiceRecording() {
         if (opusAudio.startRecording { bytes ->
                 runOnUiThread {
-                    if (bytes != null) persistAndSendVoice(bytes)
+                    if (bytes != null) persistLocalVoice(bytes)
                     else voiceStatus.text = "Voice recording did not produce a valid Opus file."
                 }
             }) voiceStatus.text = "Recording locally. Maximum 15 seconds."
