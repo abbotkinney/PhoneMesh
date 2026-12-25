@@ -144,7 +144,7 @@ class BleRp13Transport(private val context: Context) {
                 clients.remove(address)
                 connecting.remove(address)
                 writing.remove(address)
-                outbound.remove(address)
+                failPending(address)
                 peerMtu.remove(address)
                 appAssemblies.remove(address)
                 gatt.close()
@@ -329,6 +329,17 @@ class BleRp13Transport(private val context: Context) {
             inFlightPackets.remove(address, packet)
             queue.add(packet)
             scheduler.schedule({ pumpNext(address) }, 250, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun failPending(address: String) {
+        val callbacks = ArrayList<OutboundPacket>()
+        inFlightPackets.remove(address)?.let(callbacks::add)
+        outbound.remove(address)?.let { queue -> while (true) { val packet = queue.poll() ?: break; callbacks.add(packet) } }
+        callbacks.forEach { packet ->
+            try { packet.onComplete?.invoke(false) } catch (error: Exception) {
+                android.util.Log.w("LWebBLE", "Failed to report dropped BLE packet", error)
+            }
         }
     }
 
@@ -544,8 +555,10 @@ class BleRp13Transport(private val context: Context) {
         inboundApplicationMessages.clear()
         connecting.clear()
         writing.clear()
+        clients.keys.toList().forEach(::failPending)
         inFlightPackets.values.forEach { packet -> try { packet.onComplete?.invoke(false) } catch (_: Exception) { } }
         inFlightPackets.clear()
+        outbound.values.forEach { queue -> while (true) { val packet = queue.poll() ?: break; try { packet.onComplete?.invoke(false) } catch (_: Exception) { } } }
         outbound.clear()
         try { server?.close() } catch (_: Exception) { }
         server = null
