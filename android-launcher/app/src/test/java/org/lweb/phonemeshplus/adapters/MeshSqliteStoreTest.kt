@@ -28,9 +28,9 @@ class MeshSqliteStoreTest {
         context.deleteDatabase("phonemesh_adapter.db")
     }
 
-    private fun signedBytes(peerId: String, nonce: ByteArray): ByteArray =
-        "PhoneMesh/RP13/peer-proof/v1\u0000".toByteArray() +
-            peerId.toByteArray(Charsets.UTF_8) + byteArrayOf(0) + nonce
+    // Opaque test bytes only; this is deliberately not a PhoneMesh wire-format claim.
+    private fun testPayload(peerId: String, nonce: ByteArray): ByteArray =
+        peerId.toByteArray(Charsets.UTF_8) + byteArrayOf(0) + nonce
 
     private fun signature(bytes: ByteArray): ByteArray =
         Signature.getInstance("Ed25519").run {
@@ -39,57 +39,48 @@ class MeshSqliteStoreTest {
             sign()
         }
 
-    @Test fun verifiedPinnedKeyAcceptsOneValidNonceExactlyOnce() {
+    @Test fun pinningNeverMarksCandidateKeyAsTrusted() {
+        store.pinPeerKey("peer-a", keyPair.public.encoded, nowMs = 1_700_000_000_000L)
+        val pinned = store.getPinnedPeerKey("peer-a")
+        assertNotNull(pinned)
+        assertArrayEquals(keyPair.public.encoded, pinned!!.first)
+        assertFalse(pinned.second)
+    }
+
+    @Test fun validSignatureFromPinnedButUntrustedKeyCannotAuthenticate() {
         val peerId = "peer-a"
         val nonce = ByteArray(16) { (it + 1).toByte() }
-        val bytes = signedBytes(peerId, nonce)
+        val payload = testPayload(peerId, nonce)
         store.pinPeerKey(peerId, keyPair.public.encoded, nowMs = 1_700_000_000_000L)
 
-        assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, signature(bytes), 1_700_000_000_000L))
-        assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, signature(bytes), 1_700_000_000_001L))
+        assertFalse(store.verifyAndConsumeNonce(
+            peerId, nonce, payload, signature(payload), 1_700_000_000_000L
+        ))
     }
 
-    @Test fun unknownOrUnverifiedKeysCannotAuthenticate() {
+    @Test fun unknownKeyAndMalformedProofAreRejected() {
         val nonce = ByteArray(16) { it.toByte() }
-        val bytes = signedBytes("peer-a", nonce)
-        val proof = signature(bytes)
-
-        assertFalse(store.verifyAndConsumeNonce("peer-a", nonce, bytes, proof, 1_700_000_000_000L))
-        store.pinPeerKey("peer-a", keyPair.public.encoded, verified = false, nowMs = 1_700_000_000_000L)
-        assertFalse(store.verifyAndConsumeNonce("peer-a", nonce, bytes, proof, 1_700_000_000_001L))
+        val payload = testPayload("unknown-peer", nonce)
+        assertFalse(store.verifyAndConsumeNonce(
+            "unknown-peer", nonce, payload, signature(payload), 1_700_000_000_000L
+        ))
+        store.pinPeerKey("known-peer", keyPair.public.encoded, nowMs = 1_700_000_000_000L)
+        assertFalse(store.verifyAndConsumeNonce(
+            "known-peer", ByteArray(11), payload, ByteArray(64), 1_700_000_000_000L
+        ))
+        assertFalse(store.verifyAndConsumeNonce(
+            "known-peer", nonce, payload, ByteArray(63), 1_700_000_000_000L
+        ))
     }
 
-    @Test fun invalidSignatureDoesNotConsumeNonce() {
-        val peerId = "peer-a"
-        val nonce = ByteArray(16) { (it + 3).toByte() }
-        val bytes = signedBytes(peerId, nonce)
-        val invalid = ByteArray(64)
-        store.pinPeerKey(peerId, keyPair.public.encoded, nowMs = 1_700_000_000_000L)
+    @Test fun replacingPinnedCandidateStillDoesNotEstablishTrust() {
+        store.pinPeerKey("peer-a", keyPair.public.encoded, nowMs = 1_700_000_000_000L)
+        val replacement = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        store.pinPeerKey("peer-a", replacement.public.encoded, nowMs = 1_700_000_000_001L)
 
-        assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, invalid, 1_700_000_000_000L))
-        assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, signature(bytes), 1_700_000_000_001L))
-    }
-
-    @Test fun malformedNonceAndSignatureAreRejected() {
-        val peerId = "peer-a"
-        store.pinPeerKey(peerId, keyPair.public.encoded, verified = true, nowMs = 1_700_000_000_000L)
-        val bytes = signedBytes(peerId, ByteArray(16))
-
-        assertFalse(store.verifyAndConsumeNonce(peerId, ByteArray(11), bytes, signature(bytes), 1_700_000_000_000L))
-        assertFalse(store.verifyAndConsumeNonce(peerId, ByteArray(16), bytes, ByteArray(63), 1_700_000_000_000L))
-    }
-
-    @Test fun replayEntryExpiresAtConfiguredWindowBoundary() {
-        val peerId = "peer-a"
-        val nonce = ByteArray(16) { (it + 9).toByte() }
-        val bytes = signedBytes(peerId, nonce)
-        val proof = signature(bytes)
-        val now = 1_700_000_000_000L
-        store.pinPeerKey(peerId, keyPair.public.encoded, nowMs = now)
-
-        assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now))
-        assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS - 1))
-        assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS))
-        assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS + 1))
+        val pinned = store.getPinnedPeerKey("peer-a")
+        assertNotNull(pinned)
+        assertArrayEquals(replacement.public.encoded, pinned!!.first)
+        assertFalse(pinned.second)
     }
 }
