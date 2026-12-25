@@ -84,6 +84,20 @@ class Rp13MnpContractTest {
         store.close()
     }
 
+
+    @Test fun expiredForwardingFramesAreRemovedFromPersistentQueue() {
+        val store = MeshSqliteStore(RuntimeEnvironment.getApplication())
+        val now = System.currentTimeMillis()
+        val id = store.enqueue(
+            "peer-8", "ble-gatt", ByteArray(13), now,
+            expiresAtMs = now + 1000L
+        )
+        assertEquals(1, store.nextQueued("ble-gatt", nowMs = now).size)
+        assertTrue(store.nextQueued("ble-gatt", nowMs = now + 1000L).isEmpty())
+        assertTrue(store.nextQueued("ble-gatt", nowMs = now + 1000L).none { it.id == id })
+        store.close()
+    }
+
     @Test fun resourceBlobIsRejectedByDefaultWithoutVerifier() {
         val engine = Rp13HopEngine(MeshSqliteStore(RuntimeEnvironment.getApplication()))
         val core = ByteArray(13) { (it + 1).toByte() }
