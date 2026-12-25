@@ -108,6 +108,7 @@ class LWebHostService : Service() {
         } catch (error: Exception) {
             updateNotification("LWeb host failed: " + (error.message ?: "startup error"))
             stopSelf(startId)
+            return START_NOT_STICKY
         }
         return START_STICKY
     }
