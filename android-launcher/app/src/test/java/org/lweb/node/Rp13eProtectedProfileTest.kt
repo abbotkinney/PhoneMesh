@@ -33,12 +33,12 @@ class Rp13eProtectedProfileTest {
     private val sender = Rp13eSession(peerId = 2, localId = 1, key = key, keyEpoch = 7)
     private val receiver = Rp13eSession(peerId = 1, localId = 2, key = key, keyEpoch = 7)
     private val hello = byteArrayOf(
-        0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        0x01, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     )
 
     @Test
     fun matchesPythonProtectedEnvelopeGoldenVector() {
-        val expected = "e1000000070000000000000001d656e4aae3ffa87a82e060f53d9fa1ad351e8df00c1e6c2c180b9b5269"
+        val expected = "e1000000070000000000000001d656e5aae3ffa87a82e060f53d4d7ea657d266cbc8654276a77afd1167"
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val actual = Rp13eProtectedProfile.sealFrame(hello, sender, 1uL)
         assertArrayEquals(expected, actual)
