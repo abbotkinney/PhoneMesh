@@ -19,6 +19,7 @@ class LWebHostService : Service() {
 
     private var bleTransport: BleRp13Transport? = null
     private var localBridge: LocalRp13BridgeServer? = null
+    private var mnpRouter: Rp13MnpBleRouter? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -47,6 +48,10 @@ class LWebHostService : Service() {
                 try {
                     transport.start()
                     bleTransport = transport
+                    mnpRouter?.close()
+                    val router = Rp13MnpBleRouter(this, transport)
+                    mnpRouter = router
+                    transport.onMnpFrameReceived = { frame, peer -> router.receive(frame, peer) }
                     localBridge?.stop()
                     val bridge = LocalRp13BridgeServer(transport)
                     bridge.start()
@@ -71,6 +76,9 @@ class LWebHostService : Service() {
     override fun onDestroy() {
         try { localBridge?.stop() } catch (_: Exception) { }
         localBridge = null
+        bleTransport?.onMnpFrameReceived = null
+        try { mnpRouter?.close() } catch (_: Exception) { }
+        mnpRouter = null
         try { bleTransport?.stop() } catch (_: Exception) { }
         bleTransport = null
         try {
