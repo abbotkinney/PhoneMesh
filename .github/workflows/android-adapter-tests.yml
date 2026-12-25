@@ -27,7 +27,7 @@ jobs:
             RP13/gen_anchors.py \
             RP13/lweb_resource_engine.py \
             RP13/lweb_resource_library.py \
-            RP13/lweb_map_ui.py \
+            android-launcher/app/src/main/python/lweb_map_ui.py \
             RP13/lweb_map_runtime.py \
             RP13/rp13_engine.py \
             RP13/stateless_fax_bridge.py \
