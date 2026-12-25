@@ -213,8 +213,7 @@ class LWebNodeActivity : Activity() {
         if (requestCode == BLE_PERMISSION_REQUEST) {
             val denied = grantResults.any { it != PackageManager.PERMISSION_GRANTED }
             if (denied) {
-                status.text = "Some radio permissions were denied. The phone's local LWeb node will still start; BLE/Aware will remain unavailable until permissions are granted."
-                startLWebHost()
+                status.text = "Bluetooth permissions are required for the LWeb BLE node. Grant them and start again."
                 return
             }
             startLWebHost()
