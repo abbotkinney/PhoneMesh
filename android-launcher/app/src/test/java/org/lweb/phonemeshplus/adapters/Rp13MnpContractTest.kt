@@ -38,6 +38,41 @@ class Rp13MnpContractTest {
         }
     }
 
+    @Test fun mnpBridgeBitFieldsEncodeAndDecodeExactly() {
+        val bridge = Rp13MnpContract.MnpBridge(
+            remainingHops = 6,
+            sosPriority = true,
+            hasResourceBlob = true,
+            hopClass = Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
+        )
+        assertEquals(0x6e.toByte(), bridge.encode())
+        assertEquals(bridge, Rp13MnpContract.MnpBridge.decode(bridge.encode()))
+    }
+
+    @Test fun forwardingDecrementsOnlyHopNibble() {
+        val core = ByteArray(13) { (it * 3).toByte() }
+        val initial = Rp13MnpContract.MnpBridge(
+            6, true, true, Rp13MnpContract.HopClass.LOCAL_PICONET_FLOOD
+        )
+        val packet = Rp13MnpContract.attachMnpBridge(core, initial)
+        val decoded = Rp13MnpContract.decode(packet)
+        val forwarded = Rp13MnpContract.attachMnpBridge(
+            decoded.rp13, decoded.mnpBridge!!.decrementForForwarding()
+        )
+        assertArrayEquals(core, forwarded.copyOfRange(0, 13))
+        assertEquals(0x5d.toByte(), forwarded[13])
+    }
+
+    @Test fun hopLimitZeroCannotBeDecremented() {
+        val bridge = Rp13MnpContract.MnpBridge(
+            0, false, false, Rp13MnpContract.HopClass.DIRECT_UNICAST
+        )
+        try {
+            bridge.decrementForForwarding()
+            fail("Expected exhausted hop limit to reject forwarding")
+        } catch (_: IllegalArgumentException) { }
+    }
+
     @Test fun ingressPassesOnlyThirteenBytesToRp13AndSeparatesBridge() {
         var admitted: ByteArray? = null
         var bridge: Byte? = null
