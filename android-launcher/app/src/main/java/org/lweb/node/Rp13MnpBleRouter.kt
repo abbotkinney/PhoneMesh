@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** Conservative Android MNP route: admitted frames relay only within the local BLE piconet. */
-class Rp13MnpBleRouter(context: Context, private val ble: BleRp13Transport) {
+class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Transport) {
     private val store = MeshSqliteStore(context)
     private val cids = CidResourceStore(context)
     private val hopEngine: Rp13HopReceiver = Rp13HopEngine(store)
