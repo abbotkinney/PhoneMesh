@@ -59,7 +59,7 @@ class LWebHostService : Service() {
                 try {
                     transport.start()
                     bleTransport = transport
-                    updateNotification("LWeb node " + result + " · BLE transport active")
+                    updateNotification("LWeb node " + result + " · BLE start requested; radio state in transport health")
                 } catch (bleError: Exception) {
                     transport.stop()
                     throw bleError
