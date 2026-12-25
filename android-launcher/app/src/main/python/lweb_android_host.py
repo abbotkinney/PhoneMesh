@@ -320,62 +320,6 @@ class _Handler(BaseHTTPRequestHandler):
             "reason": "peer_authentication_unavailable",
         }))
         return
-        # The authenticated admission path is intentionally unreachable until
-        # a signed peer-proof exchange is wired into each native transport.
-        peer_context = None
-        with _lock:
-            if _map_runtime is None:
-                self._send(503, _json_bytes({"error": "map_runtime_unavailable"}))
-                return
-            result = _map_runtime.process_frame(
-                frame, now_ms=now_ms,
-                peer_context=peer_context, profile="rp13-v1",
-            )
-            engine_result = result.engine_result
-            fax_result = None
-            if engine_result.accepted and _fax_collector is not None:
-                try:
-                    transfer = _fax_collector.ingest_frame(
-                        frame, source_node_id=peer_context, now_ms=now_ms,
-                    )
-                    if transfer is not None:
-                        manifest = _fax_bridge.receive_and_publish(
-                            transfer=transfer,
-                            resource_path=f"fax/{transfer.sender_node_id}/latest.bin",
-                            now_ms=int(time.time() * 1000),
-                        )
-                        _map_runtime.record_fax_transfer({
-                            "transfer_id": f"ble-{transfer.sender_node_id}-{now_ms}",
-                            "origin_id": transfer.sender_node_id,
-                            "destination_id": _local_node_id,
-                            "baseline_cid": hashlib.sha256(bytes(600)).hexdigest(),
-                            "result_cid": manifest.cid,
-                            "rows": 60,
-                            "state": "RECONSTRUCTED",
-                            "transport": "ble-gatt",
-                        }, observed_at_ms=now_ms)
-                        fax_result = {
-                            "published": True, "resource": manifest.canonical_name,
-                            "cid": manifest.cid, "revision": manifest.revision,
-                        }
-                except FaxTransferError as error:
-                    self._send(422, _json_bytes({
-                        "accepted": False, "reason": str(error),
-                        "map_revision": _map_runtime.revision,
-                    }))
-                    return
-        status = 200 if engine_result.accepted else 422
-        payload = {
-            "accepted": engine_result.accepted,
-            "reason": engine_result.reason,
-            "map_revision": _map_runtime.revision,
-            "observation_id": result.observation_id,
-            "peer_context_is_authentication": False,
-        }
-        if fax_result is not None:
-            payload["fax"] = fax_result
-        self._send(status, _json_bytes(payload))
-
     do_PUT = do_POST
     do_DELETE = do_POST
 
