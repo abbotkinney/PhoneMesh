@@ -14,9 +14,9 @@ import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from urllib.request import urlopen
 
 from gen_anchors import MIN_LAT, MAX_LAT, MIN_LON, MAX_LON, build_anchor_grid
 from lweb_resource_engine import LWebResourceEngine, ResolvePolicy
@@ -166,11 +166,17 @@ class _Handler(BaseHTTPRequestHandler):
                 node_count = len(_map_runtime.snapshot()["nodes"]) if _map_runtime else 0
                 map_revision = _map_runtime.revision if _map_runtime else 0
                 engine_ready = _rp13_engine is not None and _resource_engine is not None and _map_runtime is not None
+            native_connection = HTTPConnection("127.0.0.1", 8766, timeout=0.5)
             try:
-                with urlopen("http://127.0.0.1:8766/v1/status", timeout=0.5) as response:
-                    native_status = json.loads(response.read().decode("utf-8"))
+                native_connection.request("GET", "/v1/status")
+                native_response = native_connection.getresponse()
+                native_status = json.loads(native_response.read().decode("utf-8")) if native_response.status == 200 else {
+                    "bridge_running": False, "http_status": native_response.status
+                }
             except Exception as error:
                 native_status = {"bridge_running": False, "error": type(error).__name__}
+            finally:
+                native_connection.close()
             self._send(200, _json_bytes({
                 "service": "lweb-resource-node", "api": 1,
                 "status": "engine_ready" if engine_ready else "unavailable",
