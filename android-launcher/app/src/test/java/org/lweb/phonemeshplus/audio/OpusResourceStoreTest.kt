@@ -99,7 +99,7 @@ class OpusResourceStoreTest {
 
     @Test fun rejectsBlobWhoseStoredBytesNoLongerMatchItsAddress() {
         val hash = store.saveVerifiedOgg(validOggOpus(), 100L)!!
-        val corrupt = validOggOpus().also { it[79] = 1 }
+        val corrupt = validOggOpus().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
         store.writableDatabase.execSQL(
             "UPDATE opus_blobs SET ogg_bytes=? WHERE sha256_hex=?",
             arrayOf(corrupt, hash)
