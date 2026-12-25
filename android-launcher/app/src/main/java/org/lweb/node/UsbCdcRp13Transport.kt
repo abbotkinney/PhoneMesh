@@ -93,6 +93,17 @@ class UsbCdcRp13Transport(
         }
     }
 
+    fun statusJson(): org.json.JSONObject {
+        val attached = manager.deviceList.values.any { it.deviceName == deviceName }
+        return org.json.JSONObject()
+            .put("service", "usb-cdc-slip")
+            .put("running", running.get() && connection != null && attached)
+            .put("device_attached", attached)
+            .put("connection_open", connection != null)
+            .put("baud_rate", baudRate)
+            .put("frame_length", 13)
+    }
+
     fun stop() {
         if (!running.getAndSet(false)) return
         val conn = connection
