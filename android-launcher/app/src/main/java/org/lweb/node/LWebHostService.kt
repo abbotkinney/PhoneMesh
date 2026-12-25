@@ -68,7 +68,7 @@ class LWebHostService : Service() {
                     mnpRouter = router
                     transport.onMnpFrameReceived = { frame, peer -> router.receive(frame, peer) }
                     localBridge?.stop()
-                    val bridge = LocalRp13BridgeServer(transport)
+                    val bridge = LocalRp13BridgeServer(transport, usbSend = usbTransport?.let { serial -> { frame -> serial.sendFrame(frame) } })
                     bridge.start()
                     localBridge = bridge
                     updateNotification("LWeb node " + result + " · BLE + Canoe message bridge active")
