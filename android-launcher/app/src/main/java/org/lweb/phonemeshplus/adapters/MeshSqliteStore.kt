@@ -85,12 +85,12 @@ class MeshSqliteStore(context: Context) :
     }
 
     @Synchronized
-    fun pinPeerKey(peerId: String, x509Ed25519PublicKey: ByteArray, verified: Boolean, nowMs: Long) {
+    fun pinPeerKey(peerId: String, x509Ed25519PublicKey: ByteArray, nowMs: Long) {
         require(peerId.isNotBlank() && x509Ed25519PublicKey.isNotEmpty())
         val values = ContentValues().apply {
             put("peer_id", peerId)
             put("public_key", x509Ed25519PublicKey)
-            put("verified", if (verified) 1 else 0)
+            // A received or locally stored key is never trusted merely because it was pinned.\n            // Promotion requires the separately specified, ratified peer-authentication flow.\n            put("verified", 0)
             put("updated_at_ms", nowMs)
         }
         writableDatabase.insertWithOnConflict("peers", null, values, SQLiteDatabase.CONFLICT_REPLACE)
