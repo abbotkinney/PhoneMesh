@@ -43,7 +43,7 @@ class MeshSqliteStoreTest {
         val peerId = "peer-a"
         val nonce = ByteArray(16) { (it + 1).toByte() }
         val bytes = signedBytes(peerId, nonce)
-        store.pinPeerKey(peerId, keyPair.public.encoded, verified = true, nowMs = 1_700_000_000_000L)
+        store.pinPeerKey(peerId, keyPair.public.encoded, nowMs = 1_700_000_000_000L)
 
         assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, signature(bytes), 1_700_000_000_000L))
         assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, signature(bytes), 1_700_000_000_001L))
@@ -64,7 +64,7 @@ class MeshSqliteStoreTest {
         val nonce = ByteArray(16) { (it + 3).toByte() }
         val bytes = signedBytes(peerId, nonce)
         val invalid = ByteArray(64)
-        store.pinPeerKey(peerId, keyPair.public.encoded, verified = true, nowMs = 1_700_000_000_000L)
+        store.pinPeerKey(peerId, keyPair.public.encoded, nowMs = 1_700_000_000_000L)
 
         assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, invalid, 1_700_000_000_000L))
         assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, signature(bytes), 1_700_000_000_001L))
@@ -85,7 +85,7 @@ class MeshSqliteStoreTest {
         val bytes = signedBytes(peerId, nonce)
         val proof = signature(bytes)
         val now = 1_700_000_000_000L
-        store.pinPeerKey(peerId, keyPair.public.encoded, verified = true, nowMs = now)
+        store.pinPeerKey(peerId, keyPair.public.encoded, nowMs = now)
 
         assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now))
         assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS - 1))
