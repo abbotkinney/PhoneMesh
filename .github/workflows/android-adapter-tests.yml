@@ -1,0 +1,60 @@
+name: Android adapter tests
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ feat/rp13-android-adapters ]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned RP13 engine source
+        uses: actions/checkout@v4
+        with:
+          repository: abbotkinney/RP13
+          ref: 72c6b1bc55d775e596c84aec1f8bb20b1f088869
+          path: RP13
+
+      - name: Check Python host and pinned RP13 syntax
+        run: |
+          python -m py_compile \
+            android-launcher/app/src/main/python/lweb_android_host.py \
+            RP13/gen_anchors.py \
+            RP13/lweb_resource_engine.py \
+            RP13/lweb_resource_library.py \
+            android-launcher/app/src/main/python/lweb_map_ui.py \
+            RP13/lweb_map_runtime.py \
+            RP13/rp13_engine.py \
+            RP13/stateless_fax_bridge.py \
+            RP13/rp13_codec.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run unit tests
+        working-directory: android-launcher
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Build PhoneMesh+ debug APK
+        working-directory: android-launcher
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload PhoneMesh+ APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneMeshPlus-debug-apk
+          path: android-launcher/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
