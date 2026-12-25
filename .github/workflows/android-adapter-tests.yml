@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [ main ]
   push:
-    branches: [ feat/rp13-android-adapters ]
+    branches: [ feat/rp13-android-adapters, repair/phone-mesh-bottom-up ]
 
 jobs:
   unit-tests:
