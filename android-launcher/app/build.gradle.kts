@@ -25,14 +25,8 @@ android {
         jvmTarget = "17"
     }
 
-    buildFeatures {
-        compose = true
-    }
-
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
-
+    // The current launcher uses platform Views, not Jetpack Compose.
+    // Do not apply the Compose compiler until Compose UI/runtime is added.
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
