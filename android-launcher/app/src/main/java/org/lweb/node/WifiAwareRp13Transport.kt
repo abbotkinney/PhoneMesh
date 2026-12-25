@@ -129,6 +129,9 @@ class WifiAwareRp13Transport(
     @SuppressLint("MissingPermission")
     fun sendFrame(frame: ByteArray): Int {
         require(frame.size == MAX_FRAME) { "Wi-Fi Aware accepts exactly 13-byte RP13 frames" }
+        require((frame[0].toInt() and 0x3f) == 0x01) {
+            "Wi-Fi Aware sends HELLO discovery only until peer authentication is implemented"
+        }
         check(running.get()) { "Wi-Fi Aware transport is not running" }
         val session = publish ?: subscribe
             ?: throw IllegalStateException("Wi-Fi Aware discovery session is not ready")
