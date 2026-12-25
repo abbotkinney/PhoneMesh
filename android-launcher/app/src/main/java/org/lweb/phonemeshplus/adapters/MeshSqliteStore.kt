@@ -90,7 +90,7 @@ class MeshSqliteStore(context: Context) :
         val values = ContentValues().apply {
             put("peer_id", peerId)
             put("public_key", x509Ed25519PublicKey)
-            // A received or locally stored key is never trusted merely because it was pinned.\n            // Promotion requires the separately specified, ratified peer-authentication flow.\n            put("verified", 0)
+            // Pinning stores a candidate key only. It never establishes trust.\n            // A verified transition must come from the ratified peer-authentication flow.\n            put("verified", 0)
             put("updated_at_ms", nowMs)
         }
         writableDatabase.insertWithOnConflict("peers", null, values, SQLiteDatabase.CONFLICT_REPLACE)
