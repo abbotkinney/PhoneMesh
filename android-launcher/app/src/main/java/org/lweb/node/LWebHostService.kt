@@ -9,8 +9,11 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONObject
+import org.lweb.phonemeshplus.audio.CidResourceStore
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
@@ -27,6 +30,7 @@ class LWebHostService : Service() {
     private var mnpRouter: Rp13MnpBleRouter? = null
     private var usbTransport: UsbCdcRp13Transport? = null
     private var wifiAwareTransport: WifiAwareRp13Transport? = null
+    private var cidResourceStore: CidResourceStore? = null
     private val healthHandler = Handler(Looper.getMainLooper())
     private val healthReporter = object : Runnable {
         override fun run() {
@@ -46,6 +50,7 @@ class LWebHostService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, notification("Starting private LWeb node…"))
+        if (cidResourceStore == null) cidResourceStore = CidResourceStore(this)
         val address = TailnetAddress.find()
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
@@ -136,6 +141,8 @@ class LWebHostService : Service() {
         publishTransportStatus()
         try { bleTransport?.stop() } catch (_: Exception) { }
         bleTransport = null
+        try { cidResourceStore?.close() } catch (_: Exception) { }
+        cidResourceStore = null
         try {
             if (Python.isStarted()) {
                 Python.getInstance().getModule("lweb_android_host").callAttr("stop_server")
@@ -182,8 +189,28 @@ class LWebHostService : Service() {
         } finally { connection?.disconnect() }
     }
 
-    private fun postWifiAwareFrame(frame: ByteArray) {
-        if (frame.size != 13) return
+    private fun acceptPublishedResource(response: String) {
+        val blob = JSONObject(response).optJSONObject("resource_blob") ?: return
+        val expectedCid = blob.optString("cid").lowercase()
+        if (!expectedCid.matches(Regex("^[0-9a-f]{64}$"))) return
+        val encoded = blob.optString("body_b64")
+        if (encoded.isBlank() || encoded.length > 44_000) return
+        val bytes = try { Base64.decode(encoded, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return }
+        if (bytes.isEmpty() || bytes.size > CidResourceStore.MAX_BLOB_BYTES) return
+        val store = cidResourceStore ?: return
+        // Verify before storage; putByCid computes its own key and never trusts
+        // the peer/host-supplied CID as the content address.
+        if (store.cidFor(bytes) != expectedCid) {
+            android.util.Log.e("LWebResource", "Rejected published resource: CID does not match body")
+            return
+        }
+        val storedCid = store.putByCid(bytes, System.currentTimeMillis() / 1000L)
+        if (storedCid != expectedCid || !store.hasVerifiedCid(expectedCid, System.currentTimeMillis() / 1000L)) {
+            android.util.Log.e("LWebResource", "Published resource failed local CID-store verification")
+        }
+    }
+
+    private fun postFrame(frame: ByteArray, tag: String) {
         var connection: HttpURLConnection? = null
         try {
             connection = URL("http://127.0.0.1:8765/v1/rp13/frame").openConnection() as HttpURLConnection
@@ -195,28 +222,22 @@ class LWebHostService : Service() {
             connection.setFixedLengthStreamingMode(frame.size)
             connection.outputStream.use { it.write(frame) }
             val code = connection.responseCode
-            if (code !in 200..299) android.util.Log.w("LWebAware", "RP13 Aware frame rejected: HTTP " + code)
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code in 200..299) acceptPublishedResource(response)
+            else android.util.Log.w(tag, "RP13 frame rejected: HTTP " + code)
         } catch (error: Exception) {
-            android.util.Log.w("LWebAware", "Could not submit Wi-Fi Aware RP13 frame", error)
+            android.util.Log.w(tag, "Could not submit RP13 frame", error)
         } finally { connection?.disconnect() }
     }
 
+    private fun postWifiAwareFrame(frame: ByteArray) {
+        if (frame.size != 13) return
+        postFrame(frame, "LWebAware")
+    }
+
     private fun postUsbFrame(frame: ByteArray) {
-        var connection: HttpURLConnection? = null
-        try {
-            connection = URL("http://127.0.0.1:8765/v1/rp13/frame").openConnection() as HttpURLConnection
-            connection.connectTimeout = 2500
-            connection.readTimeout = 2500
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/octet-stream")
-            connection.setFixedLengthStreamingMode(frame.size)
-            connection.outputStream.use { it.write(frame) }
-            val code = connection.responseCode
-            if (code !in 200..299) android.util.Log.w("LWebUSB", "RP13 serial frame rejected: HTTP " + code)
-        } catch (error: Exception) {
-            android.util.Log.w("LWebUSB", "Could not submit USB CDC RP13 frame", error)
-        } finally { connection?.disconnect() }
+        postFrame(frame, "LWebUSB")
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
