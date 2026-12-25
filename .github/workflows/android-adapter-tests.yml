@@ -1,0 +1,23 @@
+name: Android adapter tests
+
+on:
+  push:
+    branches: [ "feat/rp13-android-adapters" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Run Android unit tests
+        working-directory: android-launcher
+        run: gradle --no-daemon testDebugUnitTest
