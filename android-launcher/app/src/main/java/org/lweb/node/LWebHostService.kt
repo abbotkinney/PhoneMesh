@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import java.net.HttpURLConnection
 import java.net.URL
 import com.chaquo.python.Python
@@ -25,6 +27,13 @@ class LWebHostService : Service() {
     private var mnpRouter: Rp13MnpBleRouter? = null
     private var usbTransport: UsbCdcRp13Transport? = null
     private var wifiAwareTransport: WifiAwareRp13Transport? = null
+    private val healthHandler = Handler(Looper.getMainLooper())
+    private val healthReporter = object : Runnable {
+        override fun run() {
+            publishTransportStatus()
+            healthHandler.postDelayed(this, 10_000)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -103,6 +112,8 @@ class LWebHostService : Service() {
                 android.util.Log.w("LWebAware", "Wi-Fi Aware startup failed", awareError)
             }
             publishTransportStatus()
+            healthHandler.removeCallbacks(healthReporter)
+            healthHandler.postDelayed(healthReporter, 10_000)
         } catch (error: Exception) {
             publishTransportStatus()
             updateNotification("LWeb host failed: " + (error.message ?: "startup error"))
@@ -112,6 +123,7 @@ class LWebHostService : Service() {
     }
 
     override fun onDestroy() {
+        healthHandler.removeCallbacks(healthReporter)
         try { localBridge?.stop() } catch (_: Exception) { }
         localBridge = null
         bleTransport?.onMnpFrameReceived = null
