@@ -29,10 +29,12 @@ class CidResourceStore(context: Context) :
          * database key until the body has passed this check.
          */
         fun persistVerifiedResponse(context: Context, response: String): String? {
-            val blob = try { org.json.JSONObject(response).optJSONObject("resource_blob") }
-                catch (_: Exception) { null } ?: return null
+            val root = try { org.json.JSONObject(response) } catch (_: Exception) { return null }
+            if (!root.optBoolean("accepted", false)) return null
+            val blob = root.optJSONObject("resource_blob") ?: return null
             val expectedCid = blob.optString("cid").lowercase()
-            if (!expectedCid.matches(Regex("^[0-9a-f]{64}$"))) return null
+            val responseCid = root.optString("expected_resource_cid").lowercase()
+            if (!expectedCid.matches(Regex("^[0-9a-f]{64}$")) || responseCid != expectedCid) return null
             val encoded = blob.optString("body_b64")
             if (encoded.isBlank() || encoded.length > 44_000) return null
             val bytes = try {
