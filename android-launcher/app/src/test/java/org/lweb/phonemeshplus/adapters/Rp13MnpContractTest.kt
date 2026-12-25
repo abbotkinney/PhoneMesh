@@ -1,14 +1,22 @@
 package org.lweb.phonemeshplus.adapters
 
+import android.test.mock.MockContext
 import org.junit.Assert.*
 import org.junit.Test
 
 class Rp13MnpContractTest {
+    private fun runtime(
+        onCore: (ByteArray) -> Unit = {},
+        onBridge: (Byte) -> Unit = {}
+    ) = object : LWebRuntimeBridge {
+        override fun onRp13FrameReceived(rp13Frame: ByteArray, transportName: String, peerLinkId: String, rssi: Int?) = onCore(rp13Frame)
+        override fun onMnpBridgeByteReceived(bridgeByte: Byte, transportName: String, peerLinkId: String) = onBridge(bridgeByte)
+        override fun onPeerLinkStateChanged(peerLinkId: String, connected: Boolean) = Unit
+        override fun sendTransportFrame(frame: ByteArray, transportName: String, peerLinkId: String) = Unit
+    }
+
     @Test fun acceptsOnlyThirteenOrFourteenBytes() {
-        for (n in 0..64) {
-            assertEquals(n == 13 || n == 14,
-                Rp13MnpContract.isValidWireFrame(ByteArray(n)))
-        }
+        for (n in 0..64) assertEquals(n == 13 || n == 14, Rp13MnpContract.isValidWireFrame(ByteArray(n)))
     }
 
     @Test fun bridgeByteIsAppendedWithoutChangingRp13() {
@@ -31,85 +39,80 @@ class Rp13MnpContractTest {
     @Test fun rejectsEveryOtherLength() {
         listOf(0, 1, 12, 15, 16, 26, 27, 28, 255).forEach { n ->
             assertFalse(Rp13MnpContract.isValidWireFrame(ByteArray(n)))
-            try {
-                Rp13MnpContract.decode(ByteArray(n))
-                fail("Expected invalid length $n to be rejected")
-            } catch (_: IllegalArgumentException) { }
+            try { Rp13MnpContract.decode(ByteArray(n)); fail("Expected invalid length " + n + " to be rejected") }
+            catch (_: IllegalArgumentException) { }
         }
     }
 
     @Test fun mnpBridgeBitFieldsEncodeAndDecodeExactly() {
-        val bridge = Rp13MnpContract.MnpBridge(
-            remainingHops = 6,
-            sosPriority = true,
-            hasResourceBlob = true,
-            hopClass = Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
-        )
+        val bridge = Rp13MnpContract.MnpBridge(6, true, true, Rp13MnpContract.HopClass.STORE_CARRY_FORWARD)
         assertEquals(0x6e.toByte(), bridge.encode())
         assertEquals(bridge, Rp13MnpContract.MnpBridge.decode(bridge.encode()))
     }
 
     @Test fun forwardingDecrementsOnlyHopNibble() {
         val core = ByteArray(13) { (it * 3).toByte() }
-        val initial = Rp13MnpContract.MnpBridge(
-            6, true, true, Rp13MnpContract.HopClass.LOCAL_PICONET_FLOOD
-        )
-        val packet = Rp13MnpContract.attachMnpBridge(core, initial)
-        val decoded = Rp13MnpContract.decode(packet)
-        val forwarded = Rp13MnpContract.attachMnpBridge(
-            decoded.rp13, decoded.mnpBridge!!.decrementForForwarding()
-        )
+        val initial = Rp13MnpContract.MnpBridge(6, true, true, Rp13MnpContract.HopClass.LOCAL_PICONET_FLOOD)
+        val forwarded = Rp13MnpContract.attachMnpBridge(core, initial.decrementForForwarding())
         assertArrayEquals(core, forwarded.copyOfRange(0, 13))
         assertEquals(0x5d.toByte(), forwarded[13])
     }
 
     @Test fun hopLimitZeroCannotBeDecremented() {
-        val bridge = Rp13MnpContract.MnpBridge(
-            0, false, false, Rp13MnpContract.HopClass.DIRECT_UNICAST
-        )
-        try {
-            bridge.decrementForForwarding()
-            fail("Expected exhausted hop limit to reject forwarding")
-        } catch (_: IllegalArgumentException) { }
+        val bridge = Rp13MnpContract.MnpBridge(0, false, false, Rp13MnpContract.HopClass.DIRECT_UNICAST)
+        try { bridge.decrementForForwarding(); fail("Expected exhausted hop limit to reject forwarding") }
+        catch (_: IllegalArgumentException) { }
     }
 
-    @Test fun ingressPassesOnlyThirteenBytesToRp13AndSeparatesBridge() {
-        var admitted: ByteArray? = null
-        var bridge: Byte? = null
-        val runtime = object : LWebRuntimeBridge {
-            override fun onRp13FrameReceived(rp13Frame: ByteArray, transportName: String, peerLinkId: String, rssi: Int?) {
-                admitted = rp13Frame
+    @Test fun resourceBlobIsRejectedByDefaultWithoutVerifier() {
+        val engine = Rp13HopEngine(MeshSqliteStore(MockContext()))
+        val core = ByteArray(13) { (it + 1).toByte() }
+        val packet = Rp13MnpContract.attachMnpBridge(core, Rp13MnpContract.MnpBridge(
+            4, false, true, Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
+        ))
+        val result = engine.receive(packet, 1700000000L, 300L, emptyList(), { true })
+        assertEquals(Rp13HopEngine.Status.RESOURCE_NOT_READY, result.status)
+        assertEquals(0, result.queuedTargets)
+    }
+
+    @Test fun ingressSendsBothWireFormsThroughLocalAdmissionAndHopReceiver() {
+        val local = mutableListOf<ByteArray>()
+        val hopped = mutableListOf<ByteArray>()
+        val bridge = mutableListOf<Byte>()
+        val receiver = object : Rp13HopReceiver {
+            override fun receive(wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long, targets: List<Rp13HopEngine.HopTarget>, shouldForward: (Rp13MnpContract.HopClass) -> Boolean, resourceReady: (ByteArray) -> Boolean): Rp13HopEngine.Result {
+                hopped.add(wireFrame.copyOf())
+                return Rp13HopEngine.Result(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, "test", null, 0)
             }
-            override fun onMnpBridgeByteReceived(bridgeByte: Byte, transportName: String, peerLinkId: String) {
-                bridge = bridgeByte
-            }
-            override fun onPeerLinkStateChanged(peerLinkId: String, connected: Boolean) = Unit
-            override fun sendTransportFrame(frame: ByteArray, transportName: String, peerLinkId: String) = Unit
+        }
+        val ingress = Rp13TransportIngress(runtime({ local.add(it.copyOf()) }, { bridge.add(it) }), receiver) { _, _, _ ->
+            Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
         }
         val core = ByteArray(13) { (it + 1).toByte() }
-        Rp13TransportIngress(runtime).receive(
-            Rp13MnpContract.attachMnpBridgeByte(core, 0x33),
-            "test",
-            "peer-1",
-            -55
-        )
-        assertArrayEquals(core, admitted)
-        assertEquals(13, admitted!!.size)
-        assertEquals(0x33.toByte(), bridge)
+        ingress.receive(core, "test", "peer-1")
+        val extended = Rp13MnpContract.attachMnpBridgeByte(core, 0x33)
+        ingress.receive(extended, "test", "peer-1")
+        assertEquals(2, local.size)
+        assertArrayEquals(core, local[0])
+        assertArrayEquals(core, local[1])
+        assertEquals(2, hopped.size)
+        assertArrayEquals(core, hopped[0])
+        assertArrayEquals(extended, hopped[1])
+        assertEquals(listOf(0x33.toByte()), bridge)
     }
 
-    @Test fun ingressRejectsInvalidLengthBeforeRuntimeCallback() {
+    @Test fun ingressRejectsInvalidLengthBeforeAnyAdmission() {
         var called = false
-        val runtime = object : LWebRuntimeBridge {
-            override fun onRp13FrameReceived(rp13Frame: ByteArray, transportName: String, peerLinkId: String, rssi: Int?) { called = true }
-            override fun onMnpBridgeByteReceived(bridgeByte: Byte, transportName: String, peerLinkId: String) { called = true }
-            override fun onPeerLinkStateChanged(peerLinkId: String, connected: Boolean) = Unit
-            override fun sendTransportFrame(frame: ByteArray, transportName: String, peerLinkId: String) = Unit
+        val receiver = object : Rp13HopReceiver {
+            override fun receive(wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long, targets: List<Rp13HopEngine.HopTarget>, shouldForward: (Rp13MnpContract.HopClass) -> Boolean, resourceReady: (ByteArray) -> Boolean) =
+                Rp13HopEngine.Result(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, "test", null, 0)
         }
-        try {
-            Rp13TransportIngress(runtime).receive(ByteArray(15), "test", "peer")
-            fail("Invalid frame should throw")
-        } catch (_: IllegalArgumentException) { }
+        val ingress = Rp13TransportIngress(runtime({ called = true }, { called = true }), receiver) { _, _, _ ->
+            called = true
+            Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
+        }
+        try { ingress.receive(ByteArray(15), "test", "peer"); fail("Invalid frame should throw") }
+        catch (_: IllegalArgumentException) { }
         assertFalse(called)
     }
 }
