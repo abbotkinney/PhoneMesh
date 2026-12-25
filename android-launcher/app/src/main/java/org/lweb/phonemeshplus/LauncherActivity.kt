@@ -175,12 +175,14 @@ class LauncherActivity : Activity() {
         ).joinToString("\n\n")
     }
 
-    private fun countRows(db: MeshSqliteStore, table: String): Long = try {
-        db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { c ->
-            if (c.moveToFirst()) c.getLong(0) else 0L
+    private fun countRows(db: MeshSqliteStore, table: String): Long {
+        require(table in setOf("peers", "frame_queue", "hop_ledger")) {
+            "Unsupported local status table"
         }
-    } catch (_: Exception) {
-        0L
+        return db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { c ->
+            check(c.moveToFirst()) { "Could not read local status count for $table" }
+            c.getLong(0)
+        }
     }
 
     private fun selectSkin(id: String) {
