@@ -57,11 +57,11 @@ object TopologyRouteSelector {
 
     private fun confidence(link: Link, nowMs: Long): Double {
         val rule = evidenceRules.getValue(grade(link))
-        val seen = link.lastSeenMs ?: link.seenSeconds
+        val seenMs = link.lastSeenMs?.toDouble() ?: link.seenSeconds
             ?.takeIf { it.isFinite() }
             ?.times(1000.0)
-        if (seen == null || !seen.isFinite()) return 0.0
-        val age = (nowMs.toDouble() - seen).coerceAtLeast(0.0)
+        if (seenMs == null || !seenMs.isFinite()) return 0.0
+        val age = (nowMs.toDouble() - seenMs).coerceAtLeast(0.0)
         return (rule.confidence * 0.5.pow(age / rule.halfLifeMs)).coerceIn(0.0, 1.0)
     }
 
