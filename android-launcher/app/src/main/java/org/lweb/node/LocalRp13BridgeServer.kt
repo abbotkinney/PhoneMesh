@@ -11,7 +11,7 @@ import kotlin.concurrent.thread
 
 /** Loopback-only HTTP bridge from the Canoe PWA to the native BLE RP13 transport. */
 class LocalRp13BridgeServer(
-    private val transport: BleRp13Transport,
+    private val transport: BleRp13Transport?,
     private val port: Int = 8766,
     private val allowedOrigins: Set<String> = setOf("https://canoe-stateless.onrender.com"),
     private val usbSend: ((ByteArray) -> Unit)? = null
@@ -82,11 +82,12 @@ class LocalRp13BridgeServer(
                 }
                 if (origin != null && !cors) { respond(socket, 403, JSONObject().put("error", "origin_not_allowed")); return }
                 if (method == "GET" && path == "/v1/status") {
-                    respond(socket, 200, transport.statusJson(), corsOrigin = if (cors) origin else null)
+                    respond(socket, 200, transport?.statusJson() ?: JSONObject().put("service", "lweb-ble-bridge").put("running", false).put("connected_peers", 0).put("unavailable_reason", "ble_unavailable"), corsOrigin = if (cors) origin else null)
                     return
                 }
                 if (method == "GET" && path == "/v1/messages") {
-                    val messages = transport.drainApplicationMessages()
+                    val ble = transport ?: throw IllegalStateException("ble_unavailable")
+                    val messages = ble.drainApplicationMessages()
                     respond(socket, 200, JSONObject().put("messages", messages), corsOrigin = if (cors) origin else null)
                     return
                 }
@@ -112,7 +113,8 @@ class LocalRp13BridgeServer(
                         respond(socket, 400, JSONObject().put("error", "unsupported_message_schema"), corsOrigin = if (cors) origin else null)
                         return
                     }
-                    val peers = transport.sendApplicationMessage(message)
+                    val ble = transport ?: throw IllegalStateException("ble_unavailable")
+                    val peers = ble.sendApplicationMessage(message)
                     respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers)
                         .put("type", message.optString("type")), corsOrigin = if (cors) origin else null)
                     return
@@ -155,7 +157,8 @@ class LocalRp13BridgeServer(
                         offset += count
                     }
                     if (offset != 13) { respond(socket, 400, JSONObject().put("error", "incomplete_frame"), corsOrigin = if (cors) origin else null); return }
-                    val peers = transport.sendFrame(frame)
+                    val ble = transport ?: throw IllegalStateException("ble_unavailable")
+                    val peers = ble.sendFrame(frame)
                     respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers), corsOrigin = if (cors) origin else null)
                     return
                 }
