@@ -14,13 +14,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.util.Base64
 import org.json.JSONObject
-import org.json.JSONArray
 import org.lweb.phonemeshplus.audio.OpusResourceStore
 import org.lweb.phonemeshplus.audio.OpusVmAudio
-import java.security.MessageDigest
-import java.util.UUID
 import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
@@ -35,7 +31,6 @@ class LWebNodeActivity : Activity() {
     companion object {
         private const val BLE_PERMISSION_REQUEST = 1302
         private const val VOICE_PERMISSION_REQUEST = 1303
-        private const val VOICE_CHUNK_BYTES = 5000
         private const val USB_PERMISSION_ACTION = "org.lweb.phonemeshplus.USB_PERMISSION"
     }
 
@@ -46,8 +41,6 @@ class LWebNodeActivity : Activity() {
     private lateinit var opusStore: OpusResourceStore
     private lateinit var voiceStatus: TextView
     private var pendingVoiceBytes: ByteArray? = null
-    private data class VoiceAssembly(val hash: String, val chunks: Array<String?>)
-    private val voiceAssemblies = mutableMapOf<String, VoiceAssembly>()
     private val usbPermissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != USB_PERMISSION_ACTION) return
@@ -119,7 +112,7 @@ class LWebNodeActivity : Activity() {
         })
 
         content.addView(TextView(this).apply {
-            text = "Nearby phones exchange canonical 13-byte RP13 HELLO frames over BLE and Wi-Fi Aware when supported by the device. BLE carries bounded LWeb application messages and Opus voice. Wi-Fi Aware currently provides discovery and RP13 frame messaging only; it does not yet carry the voice application channel. OSCAR and Sigil application state machines are not wired into this screen yet. The map is served privately over Tailscale."
+            text = "Nearby phones can exchange canonical 13-byte RP13 HELLO frames over BLE and Wi-Fi Aware when supported. Peer authentication is not implemented, so untrusted application and MNP traffic is rejected. Voice recording and local playback are available; network voice delivery is disabled until signed peer authentication and durable transfer are implemented. OSCAR and Sigil state machines are not connected to this screen. The map is served privately over Tailscale."
             textSize = 13f
             setPadding(0, 18, 0, 0)
         })
@@ -129,7 +122,7 @@ class LWebNodeActivity : Activity() {
             setPadding(0, 28, 0, 8)
         })
         voiceStatus = TextView(this).apply {
-            text = "Opus voice is local until the LWeb BLE node is running."
+            text = "Local Opus recording and playback only. Network delivery is disabled."
             textSize = 13f
         }
         content.addView(voiceStatus)
@@ -138,15 +131,15 @@ class LWebNodeActivity : Activity() {
             setOnClickListener { requestVoicePermissionAndRecord() }
         })
         content.addView(Button(this).apply {
-            text = "Stop recording and send"
+            text = "Stop recording and save locally"
             setOnClickListener { stopAndSendVoice() }
         })
         content.addView(Button(this).apply {
-            text = "Check incoming voice messages"
-            setOnClickListener { fetchIncomingVoice() }
+            text = "Incoming voice delivery unavailable"
+            isEnabled = false
         })
         content.addView(Button(this).apply {
-            text = "Play received voice message"
+            text = "Play saved local recording"
             setOnClickListener {
                 val bytes = pendingVoiceBytes
                 if (bytes != null && opusAudio.playOggBytes(bytes)) voiceStatus.text = "Playing received Opus voice message."
@@ -291,99 +284,8 @@ class LWebNodeActivity : Activity() {
             voiceStatus.text = "Recording failed Opus/CID validation."
             return
         }
-        voiceStatus.text = "Saved verified Opus resource " + hash.take(12) + "… Sending over BLE."
-        thread(name = "lweb-voice-send") {
-            val transferId = UUID.randomUUID().toString()
-            val count = (bytes.size + VOICE_CHUNK_BYTES - 1) / VOICE_CHUNK_BYTES
-            try {
-                for (index in 0 until count) {
-                    val start = index * VOICE_CHUNK_BYTES
-                    val end = minOf(bytes.size, start + VOICE_CHUNK_BYTES)
-                    val part = bytes.copyOfRange(start, end)
-                    val message = JSONObject()
-                        .put("schema", "lweb.app-message/1")
-                        .put("type", "voice.audio")
-                        .put("transfer_id", transferId)
-                        .put("index", index)
-                        .put("count", count)
-                        .put("sha256", hash)
-                        .put("data_b64", Base64.encodeToString(part, Base64.NO_WRAP))
-                    postLocalApplicationMessage(message)
-                }
-                runOnUiThread { voiceStatus.text = "Voice message queued to connected BLE peers. CID " + hash.take(12) + "…" }
-            } catch (error: Exception) {
-                runOnUiThread { voiceStatus.text = "Voice send failed: " + (error.message ?: "BLE node unavailable") }
-            }
-        }
-    }
-
-    private fun postLocalApplicationMessage(message: JSONObject) {
-        val bytes = message.toString().toByteArray(Charsets.UTF_8)
-        var connection: HttpURLConnection? = null
-        try {
-            connection = URL("http://127.0.0.1:8766/v1/message/send").openConnection() as HttpURLConnection
-            connection.connectTimeout = 3000
-            connection.readTimeout = 5000
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw IllegalStateException("local BLE bridge returned HTTP " + code)
-        } finally { connection?.disconnect() }
-    }
-
-    private fun fetchIncomingVoice() {
-        thread(name = "lweb-voice-receive") {
-            var connection: HttpURLConnection? = null
-            try {
-                connection = URL("http://127.0.0.1:8766/v1/messages").openConnection() as HttpURLConnection
-                connection.connectTimeout = 3000
-                connection.readTimeout = 5000
-                val root = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                val messages = root.optJSONArray("messages") ?: JSONArray()
-                var completed = 0
-                for (i in 0 until messages.length()) {
-                    val message = messages.optJSONObject(i) ?: continue
-                    if (message.optString("type") != "voice.audio") continue
-                    val id = message.optString("transfer_id")
-                    val hash = message.optString("sha256")
-                    val index = message.optInt("index", -1)
-                    val count = message.optInt("count", 0)
-                    if (id.isBlank() || !hash.matches(Regex("^[0-9a-f]{64}$")) || count !in 1..8 || index !in 0 until count) continue
-                    val assembly = voiceAssemblies.getOrPut(id) { VoiceAssembly(hash, arrayOfNulls(count)) }
-                    if (assembly.hash != hash || assembly.chunks.size != count) {
-                        voiceAssemblies.remove(id)
-                        continue
-                    }
-                    assembly.chunks[index] = message.optString("data_b64")
-                    if (assembly.chunks.all { it != null }) {
-                        val decodedParts = assembly.chunks.map { Base64.decode(it!!, Base64.NO_WRAP) }
-                        val totalBytes = decodedParts.sumOf { it.size }
-                        val bytes = ByteArray(totalBytes)
-                        var writeOffset = 0
-                        decodedParts.forEach { part ->
-                            part.copyInto(bytes, writeOffset)
-                            writeOffset += part.size
-                        }
-                        val actual = MessageDigest.getInstance("SHA-256").digest(bytes)
-                            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                        if (actual == hash && opusStore.saveVerifiedOgg(bytes, System.currentTimeMillis() / 1000L) == hash) {
-                            pendingVoiceBytes = bytes
-                            completed++
-                        }
-                        voiceAssemblies.remove(id)
-                    }
-                }
-                runOnUiThread {
-                    voiceStatus.text = if (completed > 0) "Received and verified " + completed + " Opus voice message(s). Tap Play."
-                        else "No complete new voice messages received."
-                }
-            } catch (error: Exception) {
-                runOnUiThread { voiceStatus.text = "Cannot read BLE voice inbox: " + (error.message ?: "node not running") }
-            } finally { connection?.disconnect() }
-        }
+        pendingVoiceBytes = bytes.copyOf()
+        voiceStatus.text = "Saved and verified locally. Network voice delivery is disabled pending authenticated peer transport. CID " + hash.take(12) + "…"
     }
 
     override fun onDestroy() {
