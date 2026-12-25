@@ -43,9 +43,6 @@ class BleRp13Transport(private val context: Context) {
     companion object {
         val SERVICE_UUID: UUID = UUID.fromString("7e1a9c6b-5d43-4f80-9b2c-13a7e4c8d501")
         val FRAME_UUID: UUID = UUID.fromString("7e1a9c6b-5d43-4f80-9b2c-13a7e4c8d502")
-        val APP_UUID: UUID = UUID.fromString("7e1a9c6b-5d43-4f80-9b2c-13a7e4c8d503")
-        private const val APP_HEADER_SIZE = 9
-        private const val MAX_APP_MESSAGE = 8192
         private const val LOCAL_INGRESS = "http://127.0.0.1:8765/v1/rp13/frame"
         private const val LOCAL_HELLO = "http://127.0.0.1:8765/v1/hello"
     }
@@ -58,14 +55,8 @@ class BleRp13Transport(private val context: Context) {
     private val connecting = ConcurrentHashMap.newKeySet<String>()
     private val writing = ConcurrentHashMap.newKeySet<String>()
     private data class OutboundPacket(val characteristic: UUID, val bytes: ByteArray)
-    private data class AppAssembly(val count: Int, val parts: Array<ByteArray?>, var bytes: Int = 0, val startedAt: Long = System.currentTimeMillis())
     private val outbound = ConcurrentHashMap<String, ConcurrentLinkedQueue<OutboundPacket>>()
     private val peerMtu = ConcurrentHashMap<String, Int>()
-    private val appAssemblies = ConcurrentHashMap<String, ConcurrentHashMap<Int, AppAssembly>>()
-    private val inboundApplicationMessages = ConcurrentLinkedQueue<JSONObject>()
-    private val nextMessageId = AtomicInteger(1)
-    private val appMessagesReceived = AtomicInteger(0)
-    private val appMessagesSent = AtomicInteger(0)
     private val gattWriteFailures = AtomicInteger(0)
     private val gattWriteSuccesses = AtomicInteger(0)
     private val unauthenticatedDrops = AtomicInteger(0)
@@ -103,22 +94,13 @@ class BleRp13Transport(private val context: Context) {
         ) {
             if (offset != 0 || value.isEmpty() ||
                 (characteristic.uuid == FRAME_UUID && value.size !in 13..14) ||
-                (characteristic.uuid != FRAME_UUID && characteristic.uuid != APP_UUID) ||
-                (characteristic.uuid == APP_UUID && value.size > 244)) {
+                characteristic.uuid != FRAME_UUID) {
                 if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH, 0, null)
                 return
             }
             // No authenticated BLE peer-proof exchange is implemented yet.
             // Reject at the GATT boundary instead of acknowledging traffic that
             // the application will silently discard.
-            if (characteristic.uuid == APP_UUID) {
-                unauthenticatedDrops.incrementAndGet()
-                if (responseNeeded) server?.sendResponse(
-                    device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null
-                )
-                android.util.Log.w("LWebBLE", "Rejected application fragment: peer authentication is unavailable")
-                return
-            }
             val frame = value.copyOf()
             val opcode = frame[0].toInt() and 0x3f
             if (opcode != 0x01 || frame.size != 13) {
@@ -145,7 +127,6 @@ class BleRp13Transport(private val context: Context) {
                 writing.remove(address)
                 outbound.remove(address)
                 peerMtu.remove(address)
-                appAssemblies.remove(address)
                 gatt.close()
                 return
             }
@@ -197,12 +178,6 @@ class BleRp13Transport(private val context: Context) {
             BluetoothGattCharacteristic.PERMISSION_WRITE
         )
         service.addCharacteristic(frameCharacteristic)
-        val appCharacteristic = BluetoothGattCharacteristic(
-            APP_UUID,
-            BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
-            BluetoothGattCharacteristic.PERMISSION_WRITE
-        )
-        service.addCharacteristic(appCharacteristic)
         if (!gattServer.addService(service)) {
             gattServer.close()
             throw IllegalStateException("Could not register LWeb BLE service")
@@ -303,9 +278,6 @@ class BleRp13Transport(private val context: Context) {
             .put("unauthenticated_frames_dropped", unauthenticatedDrops.get())
             .put("peers", org.json.JSONArray())
             .put("queued_frames", queued)
-            .put("application_messages_received", appMessagesReceived.get())
-            .put("application_messages_sent", appMessagesSent.get())
-            .put("application_queue_depth", inboundApplicationMessages.size)
             .put("in_flight_writes", writing.size)
             .put("pending_frames", queued + writing.size)
             .put("gatt_write_failures", gattWriteFailures.get())
@@ -360,116 +332,6 @@ class BleRp13Transport(private val context: Context) {
     }
 
     /** Queue a bounded JSON application message over the separate LWeb GATT characteristic. */
-    fun sendApplicationMessage(message: JSONObject): Int {
-        if (!running) throw IllegalStateException("BLE transport is not running")
-        throw IllegalStateException("BLE application messaging is disabled until signed peer authentication is connected")
-        val type = message.optString("type", "")
-        if (type !in setOf("oscar.request", "oscar.response", "sigil.parent.offer",
-                "sigil.child.accept", "sigil.parent.confirm", "sigil.child.confirmed",
-                "voice.audio", "voice.text")) throw IllegalArgumentException("unsupported LWeb application message type")
-        val raw = message.toString().toByteArray(Charsets.UTF_8)
-        if (raw.isEmpty() || raw.size > MAX_APP_MESSAGE) throw IllegalArgumentException("application message exceeds 8192 bytes")
-        val targets = clients.entries.filter {
-            it.value.getService(SERVICE_UUID)?.getCharacteristic(APP_UUID) != null
-        }
-        if (targets.isEmpty()) throw IllegalStateException("no connected peer exposes the LWeb application channel")
-        val id = nextMessageId.getAndUpdate { if (it >= 65535) 1 else it + 1 }
-        val staged = mutableMapOf<String, List<OutboundPacket>>()
-        for (entry in targets) {
-            val mtu = peerMtu[entry.key] ?: 23
-            val payloadSize = mtu - 3 - APP_HEADER_SIZE
-            if (payloadSize < 1) throw IllegalStateException("BLE MTU too small")
-            val count = (raw.size + payloadSize - 1) / payloadSize
-            val packets = ArrayList<OutboundPacket>(count)
-            for (index in 0 until count) {
-                val start = index * payloadSize
-                val end = minOf(raw.size, start + payloadSize)
-                val fragment = ByteArray(APP_HEADER_SIZE + end - start)
-                fragment[0] = 0x4c.toByte()
-                fragment[1] = 0x57.toByte()
-                fragment[2] = 1.toByte()
-                fragment[3] = (id ushr 8).toByte()
-                fragment[4] = id.toByte()
-                fragment[5] = (index ushr 8).toByte()
-                fragment[6] = index.toByte()
-                fragment[7] = (count ushr 8).toByte()
-                fragment[8] = count.toByte()
-                raw.copyInto(fragment, APP_HEADER_SIZE, start, end)
-                packets.add(OutboundPacket(APP_UUID, fragment))
-            }
-            staged[entry.key] = packets
-        }
-        for (entry in targets) {
-            val queue = outbound.computeIfAbsent(entry.key) { ConcurrentLinkedQueue() }
-            val packets = staged.getValue(entry.key)
-            if (queue.size + packets.size > 8192) throw IllegalStateException("BLE application queue full")
-        }
-        for (entry in targets) {
-            val queue = outbound.computeIfAbsent(entry.key) { ConcurrentLinkedQueue() }
-            staged.getValue(entry.key).forEach(queue::add)
-            pumpNext(entry.key)
-        }
-        appMessagesSent.incrementAndGet()
-        return targets.size
-    }
-
-    fun drainApplicationMessages(limit: Int = 32): org.json.JSONArray {
-        val out = org.json.JSONArray()
-        repeat(limit.coerceIn(1, 128)) {
-            val item = inboundApplicationMessages.poll() ?: return@repeat
-            out.put(item)
-        }
-        return out
-    }
-
-    private fun ingestApplicationFragment(address: String, fragment: ByteArray) {
-        if (fragment.size <= APP_HEADER_SIZE ||
-            (fragment[0].toInt() and 0xff) != 0x4c ||
-            (fragment[1].toInt() and 0xff) != 0x57 ||
-            (fragment[2].toInt() and 0xff) != 1) return
-        val id = ((fragment[3].toInt() and 0xff) shl 8) or (fragment[4].toInt() and 0xff)
-        val index = ((fragment[5].toInt() and 0xff) shl 8) or (fragment[6].toInt() and 0xff)
-        val count = ((fragment[7].toInt() and 0xff) shl 8) or (fragment[8].toInt() and 0xff)
-        if (count !in 1..8192 || index !in 0 until count) return
-        val peerMap = appAssemblies.computeIfAbsent(address) { ConcurrentHashMap() }
-        val now = System.currentTimeMillis()
-        peerMap.entries.removeIf { now - it.value.startedAt > 30_000 }
-        if (peerMap.size >= 8 && !peerMap.containsKey(id)) return
-        val assembly = peerMap.computeIfAbsent(id) { AppAssembly(count, arrayOfNulls(count)) }
-        if (assembly.count != count || System.currentTimeMillis() - assembly.startedAt > 30_000) {
-            peerMap.remove(id); return
-        }
-        val piece = fragment.copyOfRange(APP_HEADER_SIZE, fragment.size)
-        if (assembly.parts[index] == null) {
-            assembly.bytes += piece.size
-            if (assembly.bytes > MAX_APP_MESSAGE) { peerMap.remove(id); return }
-            assembly.parts[index] = piece
-        }
-        if (assembly.parts.all { it != null }) {
-            val joined = ByteArray(assembly.bytes)
-            var offset = 0
-            assembly.parts.forEach { part -> part!!.copyInto(joined, offset); offset += part.size }
-            peerMap.remove(id)
-            try {
-                val message = JSONObject(joined.toString(Charsets.UTF_8))
-                if (message.optString("schema") != "lweb.app-message/1") return
-                val type = message.optString("type", "")
-                if (type !in setOf("oscar.request", "oscar.response", "sigil.parent.offer",
-                        "sigil.child.accept", "sigil.parent.confirm", "sigil.child.confirmed",
-                        "voice.audio", "voice.text")) return
-                val transportPeer = peerNodeIds[address] ?: return
-                message.put("claimed_from_node_id", message.opt("from_node_id") ?: JSONObject.NULL)
-                message.put("from_node_id", transportPeer)
-                message.put("peer_node_id", transportPeer)
-                message.put("received_at_ms", System.currentTimeMillis())
-                if (inboundApplicationMessages.size < 128) {
-                    inboundApplicationMessages.add(message)
-                    appMessagesReceived.incrementAndGet()
-                }
-            } catch (_: Exception) { }
-        }
-    }
-
     private fun fetchLocalHelloFrame(): ByteArray? {
         var connection: HttpURLConnection? = null
         return try {
@@ -525,8 +387,6 @@ class BleRp13Transport(private val context: Context) {
         clients.clear()
         peerNodeIds.clear()
         peerMtu.clear()
-        appAssemblies.clear()
-        inboundApplicationMessages.clear()
         connecting.clear()
         writing.clear()
         outbound.clear()
