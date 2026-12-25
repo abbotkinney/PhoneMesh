@@ -273,29 +273,17 @@ class _Handler(BaseHTTPRequestHandler):
         if len(frame) != 13:
             self._send(400, _json_bytes({"error": "incomplete_frame"}))
             return
-        peer_context = None
-        peer_header = self.headers.get("X-LWeb-Transport-Peer")
-        if peer_header:
-            try:
-                peer_context = int(peer_header, 0)
-                if not 0 <= peer_context <= 0xFFFF:
-                    raise ValueError
-            except ValueError:
-                self._send(400, _json_bytes({"error": "invalid_transport_peer"}))
-                return
-        now_ms = int(time.monotonic() * 1000)
         decoded = rp13_codec.decode(frame, strict=False)
         if decoded is None:
             self._send(422, _json_bytes({"accepted": False, "reason": "invalid_rp13_frame"}))
             return
         # No transport currently supplies a verified Ed25519 peer proof.
-        # HELLO is retained as an unauthenticated discovery observation only.
-        # All state-changing RP13 opcodes and fax capability claims fail closed.
+        # Only HELLO transport receipt is acknowledged; all state-changing
+        # RP13 opcodes and fax capability claims fail closed.
         if decoded["opcode"] != rp13_codec.OP_HELLO:
             self._send(403, _json_bytes({
                 "accepted": False,
                 "reason": "authenticated_transport_peer_required",
-                "peer_context_is_authentication": False,
             }))
             return
         if decoded.get("caps_mask", 0) & rp13_codec.CAP_FAX:
