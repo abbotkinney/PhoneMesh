@@ -167,7 +167,7 @@ class LauncherActivity : Activity() {
             "RP13 engine + LWeb resource/map runtime: integrated from the pinned RP13 source.",
             "BLE GATT: discovery and unauthenticated HELLO observation only. State-changing frames and application messages are rejected until signed peer authentication is connected.",
             "MNP: hop ledger and queue code exist, but forwarding is disabled until authenticated peer identity and authoritative route/resource bindings are available.",
-            "USB CDC: SLIP-framed 13-byte RP13 serial transport connected; board firmware must speak the repository's SLIP serial contract.",
+            "USB CDC: SLIP-framed 13-byte RP13 serial transport is connected when the device is attached. Unauthenticated ingress is limited to HELLO discovery; state-changing frames are rejected.",
             "Opus voice: local recording, CID storage, and playback are implemented. Phone-to-phone delivery is disabled pending authenticated application messaging and durable transfer recovery.",
             "Wi-Fi Aware: discovery and outbound/inbound 13-byte HELLO transport are implemented when supported and permissioned. State-changing RP13 and application traffic is rejected pending peer authentication.",
             "VPN/TUN forwarding: not yet connected.",
