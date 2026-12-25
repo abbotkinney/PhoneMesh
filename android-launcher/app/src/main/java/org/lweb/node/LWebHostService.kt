@@ -80,7 +80,13 @@ class LWebHostService : Service() {
                 localBridge?.stop()
                 val bridge = LocalRp13BridgeServer(
                     transport = bleTransport,
-                    usbSend = usbTransport?.let { serial -> { frame -> serial.sendFrame(frame) } }
+                    usbSend = usbTransport?.let { serial -> { frame -> serial.sendFrame(frame) } },
+                    wifiAwareSend = { frame ->
+                        wifiAwareTransport?.sendFrame(frame)
+                            ?: throw IllegalStateException("wifi_aware_unavailable")
+                    },
+                    wifiAwareStatus = { wifiAwareTransport?.statusJson()
+                        ?: org.json.JSONObject().put("running", false).put("unavailable_reason", "wifi_aware_unavailable") }
                 )
                 bridge.start()
                 localBridge = bridge
@@ -93,7 +99,7 @@ class LWebHostService : Service() {
                 val aware = WifiAwareRp13Transport(this, ::postWifiAwareFrame)
                 if (aware.start()) {
                     wifiAwareTransport = aware
-                    updateNotification("LWeb node " + result + " · BLE + Wi-Fi Aware discovery active")
+                    updateNotification("LWeb node " + result + " · Wi-Fi Aware discovery active")
                 } else {
                     wifiAwareTransport = null
                     updateNotification("LWeb node " + result + " · Wi-Fi Aware unsupported, unavailable, or permission denied")
