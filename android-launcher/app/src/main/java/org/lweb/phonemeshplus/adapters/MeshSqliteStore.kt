@@ -180,6 +180,11 @@ class MeshSqliteStore(context: Context) :
     }
 
     @Synchronized
+    fun incrementAttempt(id: Long) {
+        writableDatabase.execSQL("UPDATE frame_queue SET attempts = attempts + 1 WHERE id = ?", arrayOf(id))
+    }
+
+    @Synchronized
     internal fun recordHopAndQueue(
         coreHash16: ByteArray,
         createdUnix: Long,
