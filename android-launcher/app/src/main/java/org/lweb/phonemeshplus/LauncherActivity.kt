@@ -37,17 +37,29 @@ class LauncherActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = MeshSqliteStore(this)
+
+        // Attach the native UI before touching persistent storage so a store
+        // initialization failure cannot leave the Activity showing a blank window.
         buildLauncher()
         applyCurrentSkin()
-        refreshLocalStatus()
+
+        try {
+            store = MeshSqliteStore(this)
+            refreshLocalStatus()
+        } catch (e: Exception) {
+            statsText.text = "Local store unavailable: ${e.javaClass.simpleName}: ${e.message ?: "no detail"}"
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (::root.isInitialized) {
             applyCurrentSkin()
-            refreshLocalStatus()
+            try {
+                refreshLocalStatus()
+            } catch (e: Exception) {
+                statsText.text = "Local store unavailable: ${e.javaClass.simpleName}: ${e.message ?: "no detail"}"
+            }
         }
     }
 
