@@ -1,6 +1,5 @@
 package org.lweb.node
 
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,7 +12,7 @@ import org.robolectric.RuntimeEnvironment
 class Rp13eSqliteCounterStoreTest {
     @Test
     fun transmitAndReplayCountersSurviveStoreRecreation() {
-        val context = RuntimeEnvironment.getApplication<Context>()
+        val context = RuntimeEnvironment.getApplication()
         context.deleteDatabase("rp13e-counters.db")
 
         val first = Rp13eSqliteCounterStore(context)
