@@ -8,7 +8,7 @@ class TopologyRouteSelectorTest {
 
     private fun link(
         id: String, from: String, to: String, grade: String = "A",
-        directed: Boolean = true, ageMs: Long = 0L, km: Double = 0.0
+        directed: Boolean = false, ageMs: Long = 0L, km: Double = 0.0
     ) = TopologyRouteSelector.Link(
         id = id, from = from, to = to, directed = directed,
         evidenceGrade = grade, lastSeenMs = now - ageMs, km = km
@@ -43,8 +43,10 @@ class TopologyRouteSelectorTest {
         val nodes = listOf("rp13:1", "rp13:2").map { TopologyRouteSelector.Node(it) }
         val directed = TopologyRouteSelector.Snapshot(nodes, listOf(link("one-way", "rp13:1", "rp13:2")))
         val reverse = TopologyRouteSelector.Snapshot(nodes, listOf(link("one-way", "rp13:1", "rp13:2", directed = true)))
+        val bidirectional = TopologyRouteSelector.Snapshot(nodes, listOf(link("two-way", "rp13:1", "rp13:2", directed = false)))
         assertNotNull(TopologyRouteSelector.findRoute(directed, "rp13:1", "rp13:2", setOf(2), now))
         assertNull(TopologyRouteSelector.findRoute(reverse, "rp13:2", "rp13:1", setOf(1), now))
+        assertNotNull(TopologyRouteSelector.findRoute(bidirectional, "rp13:2", "rp13:1", setOf(1), now))
     }
 
     @Test fun refusesRouteWhenFirstHopHasNoLiveTransportBinding() {
