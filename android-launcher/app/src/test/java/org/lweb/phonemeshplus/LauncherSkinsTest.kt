@@ -1,6 +1,7 @@
 package org.lweb.phonemeshplus
 
 import android.graphics.Color
+import android.view.ViewGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -40,8 +41,7 @@ class LauncherSkinsTest {
     @Test
     fun nativeLauncherActivityBuildsWithoutCompose() {
         val activity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
-        assertTrue(activity.findViewById<android.view.View>(android.R.id.content) != null)
-        assertEquals("PhoneMesh+", activity.title.takeIf { it.isNotBlank() } ?: "PhoneMesh+")
+        assertTrue(activity.findViewById<ViewGroup>(android.R.id.content).childCount > 0)
         activity.finish()
     }
 }
