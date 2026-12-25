@@ -88,7 +88,11 @@ class UsbCdcRp13Transport(
         while (running.get()) {
             val count = conn.bulkTransfer(endpoint, buffer, buffer.size, 250)
             if (count > 0) decoder.feed(buffer.copyOf(count)).forEach { frame ->
-                runCatching { onFrame(frame) }
+                try {
+                    onFrame(frame)
+                } catch (error: Exception) {
+                    android.util.Log.w("LWebUSB", "USB CDC RP13 ingress callback failed", error)
+                }
             }
         }
     }
