@@ -59,7 +59,8 @@ class TopologyRouteSelectorTest {
 
     @Test fun refusesUnknownAndSelfDestinations() {
         val graph = TopologyRouteSelector.Snapshot(
-            nodes = listOf(TopologyRouteSelector.Node("rp13:1"))
+            nodes = listOf(TopologyRouteSelector.Node("rp13:1")),
+            links = emptyList()
         )
         assertNull(TopologyRouteSelector.findRoute(graph, "rp13:1", "rp13:99", setOf(99), now))
         assertNull(TopologyRouteSelector.findRoute(graph, "rp13:1", "rp13:1", setOf(1), now))
