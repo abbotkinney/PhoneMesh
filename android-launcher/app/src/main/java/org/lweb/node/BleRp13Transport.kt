@@ -68,6 +68,7 @@ class BleRp13Transport(private val context: Context) {
     private val appMessagesSent = AtomicInteger(0)
     private val gattWriteFailures = AtomicInteger(0)
     private val gattWriteSuccesses = AtomicInteger(0)
+    private val unauthenticatedDrops = AtomicInteger(0)
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val ingressExecutor = Executors.newSingleThreadExecutor()
     private var presenceTask: ScheduledFuture<*>? = null
@@ -105,21 +106,24 @@ class BleRp13Transport(private val context: Context) {
                 return
             }
             if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+            // No authenticated BLE peer-proof exchange is implemented yet.
+            // Never turn a HELLO's claimed node ID into a trusted transport identity,
+            // and never admit application/MNP traffic from an unverified GATT link.
             if (characteristic.uuid == APP_UUID) {
-                ingestApplicationFragment(device.address, value.copyOf())
+                unauthenticatedDrops.incrementAndGet()
+                android.util.Log.w("LWebBLE", "Dropped application fragment: peer authentication is unavailable")
                 return
             }
             val frame = value.copyOf()
             val opcode = frame[0].toInt() and 0x3f
-            if (opcode == 0x01) {
-                val nodeId = ((frame[1].toInt() and 0xff) shl 8) or (frame[2].toInt() and 0xff)
-                if (nodeId in 1..0xfffe) peerNodeIds[device.address] = nodeId
+            if (opcode != 0x01 || frame.size != 13) {
+                unauthenticatedDrops.incrementAndGet()
+                android.util.Log.w("LWebBLE", "Dropped non-HELLO frame from unauthenticated GATT peer")
+                return
             }
-            val sourceNodeId = peerNodeIds[device.address]
-            ingressExecutor.execute {
-                if (frame.size == 14) onMnpFrameReceived?.invoke(frame, sourceNodeId)
-                else postReceivedFrame(frame, sourceNodeId)
-            }
+            // A 13-byte HELLO may be observed by RP13, but its node ID is
+            // explicitly not bound to this BLE connection or used for routing.
+            ingressExecutor.execute { postReceivedFrame(frame, null) }
         }
     }
 
@@ -278,11 +282,10 @@ class BleRp13Transport(private val context: Context) {
             .put("service", "lweb-ble-bridge")
             .put("running", running)
             .put("connected_peers", clients.size)
-            .put("peers", org.json.JSONArray().also { array ->
-                peerNodeIds.entries.sortedBy { it.value }.forEach { entry ->
-                    array.put(JSONObject().put("id", entry.value).put("transport", "ble-gatt"))
-                }
-            })
+            .put("authenticated_peers", 0)
+            .put("authentication_ready", false)
+            .put("unauthenticated_frames_dropped", unauthenticatedDrops.get())
+            .put("peers", org.json.JSONArray())
             .put("queued_frames", queued)
             .put("application_messages_received", appMessagesReceived.get())
             .put("application_messages_sent", appMessagesSent.get())
@@ -343,6 +346,7 @@ class BleRp13Transport(private val context: Context) {
     /** Queue a bounded JSON application message over the separate LWeb GATT characteristic. */
     fun sendApplicationMessage(message: JSONObject): Int {
         if (!running) throw IllegalStateException("BLE transport is not running")
+        throw IllegalStateException("BLE application messaging is disabled until signed peer authentication is connected")
         val type = message.optString("type", "")
         if (type !in setOf("oscar.request", "oscar.response", "sigil.parent.offer",
                 "sigil.child.accept", "sigil.parent.confirm", "sigil.child.confirmed",
