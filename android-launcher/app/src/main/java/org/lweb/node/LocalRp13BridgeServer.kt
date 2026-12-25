@@ -16,7 +16,8 @@ class LocalRp13BridgeServer(
     private val allowedOrigins: Set<String> = setOf("https://canoe-stateless.onrender.com"),
     private val usbSend: ((ByteArray) -> Unit)? = null,
     private val wifiAwareSend: ((ByteArray) -> Int)? = null,
-    private val wifiAwareStatus: (() -> JSONObject)? = null
+    private val wifiAwareStatus: (() -> JSONObject)? = null,
+    private val usbStatus: (() -> JSONObject)? = null
 ) {
     @Volatile private var running = false
     private var server: ServerSocket? = null
@@ -87,7 +88,7 @@ class LocalRp13BridgeServer(
                     val status = JSONObject()
                         .put("ble", transport?.statusJson() ?: JSONObject().put("running", false).put("unavailable_reason", "ble_unavailable"))
                         .put("wifi_aware", wifiAwareStatus?.invoke() ?: JSONObject().put("running", false).put("unavailable_reason", "wifi_aware_unavailable"))
-                        .put("usb_cdc", JSONObject().put("available", usbSend != null))
+                        .put("usb_cdc", usbStatus?.invoke() ?: JSONObject().put("running", false).put("unavailable_reason", "usb_cdc_unavailable"))
                         .put("authentication", JSONObject().put("ready", false).put("authenticated_ble_peers", 0))
                     respond(socket, 200, status, corsOrigin = if (cors) origin else null)
                     return
