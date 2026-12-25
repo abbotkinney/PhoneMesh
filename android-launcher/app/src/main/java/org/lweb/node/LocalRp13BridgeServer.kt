@@ -9,11 +9,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
 
-/** Loopback-only HTTP bridge from the Canoe PWA to the native BLE RP13 transport. */
+/** Loopback-only HTTP bridge for native PhoneMesh+ transport status and frame operations. */
 class LocalRp13BridgeServer(
     private val transport: BleRp13Transport?,
     private val port: Int = 8766,
-    private val allowedOrigins: Set<String> = setOf("https://canoe-stateless.onrender.com"),
+    private val allowedOrigins: Set<String> = emptySet(),
     private val usbSend: ((ByteArray) -> Unit)? = null,
     private val wifiAwareSend: ((ByteArray) -> Int)? = null,
     private val wifiAwareStatus: (() -> JSONObject)? = null,
@@ -29,11 +29,11 @@ class LocalRp13BridgeServer(
         socket.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port))
         server = socket
         running = true
-        thread(name = "canoe-rp13-loopback-bridge", isDaemon = true) {
+        thread(name = "phonemesh-loopback-bridge", isDaemon = true) {
             while (running) {
                 try {
                     val client = socket.accept()
-                    thread(name = "canoe-rp13-http", isDaemon = true) { handle(client) }
+                    thread(name = "phonemesh-loopback-http", isDaemon = true) { handle(client) }
                 } catch (_: Exception) {
                     if (running) android.util.Log.w("LWebBLE", "Local bridge accept failed")
                 }
