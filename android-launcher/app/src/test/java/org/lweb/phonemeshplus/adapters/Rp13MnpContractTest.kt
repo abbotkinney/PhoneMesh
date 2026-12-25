@@ -118,4 +118,53 @@ class Rp13MnpContractTest {
         catch (_: IllegalArgumentException) { }
         assertFalse(called)
     }
+    @Test fun ingressPassesResolverCidUnchangedToHopReceiver() {
+        val expectedCid = "a".repeat(64)
+        var receivedCid: String? = null
+        val receiver = object : Rp13HopReceiver {
+            override fun receive(
+                wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long,
+                targets: List<Rp13HopEngine.HopTarget>,
+                shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
+                expectedResourceCid: String?, cidReady: (String) -> Boolean
+            ): Rp13HopEngine.Result {
+                receivedCid = expectedResourceCid
+                return Rp13HopEngine.Result(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, "test", 1, 0)
+            }
+        }
+        val ingress = Rp13TransportIngress(runtime(), receiver) { _, _, _ ->
+            Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
+        }
+        val core = ByteArray(13) { (it + 1).toByte() }
+        val packet = Rp13MnpContract.attachMnpBridge(core, Rp13MnpContract.MnpBridge(
+            1, false, true, Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
+        ))
+        ingress.receive(packet, "test", "peer-1")
+        assertEquals(expectedCid, receivedCid)
+    }
+
+    @Test fun ingressDoesNotInventCidWhenResolverOmitsIt() {
+        var receivedCid: String? = "stale"
+        val receiver = object : Rp13HopReceiver {
+            override fun receive(
+                wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long,
+                targets: List<Rp13HopEngine.HopTarget>,
+                shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
+                expectedResourceCid: String?, cidReady: (String) -> Boolean
+            ): Rp13HopEngine.Result {
+                receivedCid = expectedResourceCid
+                return Rp13HopEngine.Result(Rp13HopEngine.Status.RESOURCE_NOT_READY, "test", 1, 0)
+            }
+        }
+        val ingress = Rp13TransportIngress(runtime(), receiver) { _, _, _ ->
+            Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
+        }
+        val core = ByteArray(13) { (it + 1).toByte() }
+        val packet = Rp13MnpContract.attachMnpBridge(core, Rp13MnpContract.MnpBridge(
+            1, false, true, Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
+        ))
+        ingress.receive(packet, "test", "peer-1")
+        assertNull(receivedCid)
+    }
+
 }
