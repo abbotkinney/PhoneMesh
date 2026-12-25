@@ -14,6 +14,15 @@ class OpusVmAudioTest {
         audio.release()
     }
 
+    @Test fun rejectsOggSignatureAndOpusHeadWithoutValidPageCrc() {
+        val fake = ByteArray(80)
+        "OggS".toByteArray(Charsets.US_ASCII).copyInto(fake, 0)
+        "OpusHead".toByteArray(Charsets.US_ASCII).copyInto(fake, 28)
+        val audio = OpusVmAudio(RuntimeEnvironment.getApplication())
+        assertFalse(audio.playOggBytes(fake))
+        audio.release()
+    }
+
     @Test fun reportsRecordPermissionSeparatelyFromStartingRecorder() {
         val audio = OpusVmAudio(RuntimeEnvironment.getApplication())
         assertFalse(audio.hasRecordPermission())
