@@ -14,7 +14,7 @@ import java.security.spec.X509EncodedKeySpec
  * reboots; uninstall/data-clear removes it unless separately backed up.
  */
 class MeshSqliteStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "phonemesh_adapter.db", null, 2) {
+    SQLiteOpenHelper(context.applicationContext, "phonemesh_adapter.db", null, 3) {
 
     companion object {
         const val REPLAY_WINDOW_MS = 300_000L
@@ -55,7 +55,8 @@ class MeshSqliteStore(context: Context) :
                 frame BLOB NOT NULL,
                 queued_at_ms INTEGER NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0,
-                priority INTEGER NOT NULL DEFAULT 0
+                priority INTEGER NOT NULL DEFAULT 0,
+                next_attempt_ms INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX frame_queue_priority ON frame_queue(priority DESC, id ASC)")
@@ -81,6 +82,10 @@ class MeshSqliteStore(context: Context) :
             db.execSQL("ALTER TABLE frame_queue ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
             db.execSQL("CREATE INDEX frame_queue_priority ON frame_queue(priority DESC, id ASC)")
             createHopLedger(db)
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE frame_queue ADD COLUMN next_attempt_ms INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE INDEX frame_queue_retry ON frame_queue(transport, next_attempt_ms, priority DESC, id ASC)")
         }
     }
 
@@ -160,10 +165,10 @@ class MeshSqliteStore(context: Context) :
     )
 
     @Synchronized
-    fun nextQueued(transport: String, limit: Int = 64): List<QueuedFrame> =
+    fun nextQueued(transport: String, limit: Int = 64, nowMs: Long = System.currentTimeMillis()): List<QueuedFrame> =
         readableDatabase.query(
             "frame_queue", arrayOf("id", "peer_id", "transport", "frame", "queued_at_ms", "attempts", "priority"),
-            "transport=?", arrayOf(transport), null, null, "priority DESC, id ASC",
+            "transport=? AND next_attempt_ms<=?", arrayOf(transport, nowMs.toString()), null, null, "priority DESC, id ASC",
             limit.coerceIn(1, 256).toString()
         ).use { c ->
             buildList {
@@ -181,7 +186,13 @@ class MeshSqliteStore(context: Context) :
 
     @Synchronized
     fun incrementAttempt(id: Long) {
-        writableDatabase.execSQL("UPDATE frame_queue SET attempts = attempts + 1 WHERE id = ?", arrayOf(id))
+        writableDatabase.execSQL(
+            """UPDATE frame_queue
+               SET next_attempt_ms = ? + MIN(60000, 1000 * (1 << MIN(attempts, 6))),
+                   attempts = attempts + 1
+               WHERE id = ?""".trimIndent(),
+            arrayOf(System.currentTimeMillis(), id)
+        )
     }
 
     @Synchronized
