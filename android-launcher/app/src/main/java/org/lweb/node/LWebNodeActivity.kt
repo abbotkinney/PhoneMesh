@@ -307,8 +307,14 @@ class LWebNodeActivity : Activity() {
                     }
                     assembly.chunks[index] = message.optString("data_b64")
                     if (assembly.chunks.all { it != null }) {
-                        val joined = assembly.chunks.joinToString("") { it!! }
-                        val bytes = Base64.decode(joined, Base64.DEFAULT)
+                        val decodedParts = assembly.chunks.map { Base64.decode(it!!, Base64.NO_WRAP) }
+                        val totalBytes = decodedParts.sumOf { it.size }
+                        val bytes = ByteArray(totalBytes)
+                        var writeOffset = 0
+                        decodedParts.forEach { part ->
+                            part.copyInto(bytes, writeOffset)
+                            writeOffset += part.size
+                        }
                         val actual = MessageDigest.getInstance("SHA-256").digest(bytes)
                             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
                         if (actual == hash && opusStore.saveVerifiedOgg(bytes, System.currentTimeMillis() / 1000L) == hash) {
