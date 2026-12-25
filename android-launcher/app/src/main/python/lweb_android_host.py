@@ -312,13 +312,24 @@ class _Handler(BaseHTTPRequestHandler):
         if decoded is None:
             self._send(422, _json_bytes({"accepted": False, "reason": "invalid_rp13_frame"}))
             return
-        if decoded["opcode"] == rp13_codec.OP_HELLO and (decoded.get("caps_mask", 0) & rp13_codec.CAP_FAX):
-            if peer_context is None or peer_context != decoded["node_id"]:
-                self._send(403, _json_bytes({"accepted": False, "reason": "fax_hello_requires_matching_ble_peer_identity"}))
-                return
-        if decoded["opcode"] == rp13_codec.OP_FAX_DELTA and peer_context is None:
-            self._send(403, _json_bytes({"accepted": False, "reason": "fax_delta_requires_ble_peer_identity"}))
+        # No transport currently supplies a verified Ed25519 peer proof.
+        # HELLO is retained as an unauthenticated discovery observation only.
+        # All state-changing RP13 opcodes and fax capability claims fail closed.
+        if decoded["opcode"] != rp13_codec.OP_HELLO:
+            self._send(403, _json_bytes({
+                "accepted": False,
+                "reason": "authenticated_transport_peer_required",
+                "peer_context_is_authentication": False,
+            }))
             return
+        if decoded.get("caps_mask", 0) & rp13_codec.CAP_FAX:
+            self._send(403, _json_bytes({
+                "accepted": False,
+                "reason": "fax_capability_requires_authenticated_peer",
+            }))
+            return
+        # A caller-supplied transport ID is attribution only, never identity.
+        peer_context = None
         with _lock:
             if _map_runtime is None:
                 self._send(503, _json_bytes({"error": "map_runtime_unavailable"}))
