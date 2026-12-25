@@ -75,7 +75,11 @@ class BleRp13Transport(private val context: Context) {
     @Volatile private var running = false
 
     private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+            advertisingActive = true
+        }
         override fun onStartFailure(errorCode: Int) {
+            advertisingActive = false
             android.util.Log.w("LWebBLE", "BLE advertise failed: " + errorCode)
         }
     }
@@ -223,12 +227,17 @@ class BleRp13Transport(private val context: Context) {
             .build()
         running = true
         scanner.startScan(filters, scanSettings, scanCallback)
+        scanningActive = true
         presenceTask = scheduler.scheduleAtFixedRate({
             clients.values.forEach { gatt -> sendHello(gatt) }
         }, 30, 30, TimeUnit.SECONDS)
     }
 
     private val scanCallback = object : ScanCallback() {
+        override fun onScanFailed(errorCode: Int) {
+            scanningActive = false
+            android.util.Log.w("LWebBLE", "BLE scan failed: " + errorCode)
+        }
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (!running) return
@@ -286,6 +295,8 @@ class BleRp13Transport(private val context: Context) {
         return JSONObject()
             .put("service", "lweb-ble-bridge")
             .put("running", running)
+            .put("advertising_active", advertisingActive)
+            .put("scanning_active", scanningActive)
             .put("connected_peers", clients.size)
             .put("authenticated_peers", 0)
             .put("authentication_ready", false)
@@ -500,6 +511,8 @@ class BleRp13Transport(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun stop() {
         running = false
+        advertisingActive = false
+        scanningActive = false
         try { adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) { }
         try { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) { }
         clients.values.forEach { gatt ->
