@@ -1,6 +1,5 @@
 package org.lweb.phonemeshplus.audio
 
-import android.database.sqlite.SQLiteDatabase
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -8,6 +7,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.lweb.phonemeshplus.adapters.MeshSqliteStore
+import org.lweb.phonemeshplus.adapters.Rp13HopEngine
+import org.lweb.phonemeshplus.adapters.Rp13MnpContract
 
 @RunWith(RobolectricTestRunner::class)
 class OpusResourceStoreTest {
@@ -87,5 +89,37 @@ class OpusResourceStoreTest {
         assertTrue(ready(core))
         assertFalse(ready(ByteArray(12)))
         assertFalse(store.resourceReadyCallback({ null }, { 101L })(core))
+    }
+
+    @Test fun hopEngineUsesVerifiedStoreCallbackForResourceFlaggedFrame() {
+        val bytes = validOggOpus()
+        val hash = store.saveVerifiedOgg(bytes, 100L)!!
+        val core = ByteArray(13) { (it + 1).toByte() }
+        val hopDb = MeshSqliteStore(context)
+        try {
+            val engine = Rp13HopEngine(hopDb)
+            val packet = Rp13MnpContract.attachMnpBridge(
+                core,
+                Rp13MnpContract.MnpBridge(
+                    remainingHops = 2,
+                    sosPriority = false,
+                    hasResourceBlob = true,
+                    hopClass = Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
+                )
+            )
+            val ready = store.resourceReadyCallback(
+                resolveSha256ForRp13Core = { candidate ->
+                    if (candidate.contentEquals(core)) hash else null
+                },
+                nowUnix = { 101L }
+            )
+            val result = engine.receive(
+                packet, 101L, 300L, emptyList(), { true }, ready
+            )
+            assertEquals(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, result.status)
+            assertEquals(0, result.queuedTargets)
+        } finally {
+            hopDb.close()
+        }
     }
 }
