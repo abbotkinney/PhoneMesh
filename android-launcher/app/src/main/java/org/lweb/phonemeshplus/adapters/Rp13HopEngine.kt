@@ -41,7 +41,7 @@ class Rp13HopEngine(private val store: MeshSqliteStore) {
         ledgerTtlSeconds: Long,
         targets: List<HopTarget>,
         shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
-        resourceReady: (ByteArray) -> Boolean = { true }
+        resourceReady: (ByteArray) -> Boolean = { false }
     ): Result {
         require(Rp13MnpContract.isValidWireFrame(wireFrame)) {
             "Hop engine accepts exactly 13-byte RP13 or 14-byte RP13+MNP"
