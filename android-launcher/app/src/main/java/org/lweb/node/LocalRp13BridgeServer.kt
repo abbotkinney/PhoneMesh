@@ -142,33 +142,6 @@ class LocalRp13BridgeServer(
                     respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers).put("transport", "wifi-aware"), corsOrigin = if (cors) origin else null)
                     return
                 }
-                if (method == "POST" && path == "/v1/aware/send") {
-                    val length = headers["content-length"]?.toIntOrNull() ?: 0
-                    if (length != 13) {
-                        respond(socket, 400, JSONObject().put("error", "rp13_frame_must_be_13_bytes"), corsOrigin = if (cors) origin else null)
-                        return
-                    }
-                    val frame = ByteArray(13)
-                    var offset = 0
-                    while (offset < frame.size) {
-                        val count = input.read(frame, offset, frame.size - offset)
-                        if (count <= 0) break
-                        offset += count
-                    }
-                    if (offset != 13) {
-                        respond(socket, 400, JSONObject().put("error", "incomplete_frame"), corsOrigin = if (cors) origin else null)
-                        return
-                    }
-                    val sender = awareSend
-                    if (sender == null) {
-                        respond(socket, 503, JSONObject().put("error", "wifi_aware_unavailable"), corsOrigin = if (cors) origin else null)
-                        return
-                    }
-                    val peers = sender(frame)
-                    respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers)
-                        .put("transport", "wifi-aware"), corsOrigin = if (cors) origin else null)
-                    return
-                }
                 if (method == "POST" && path == "/v1/usb/send") {
                     val length = headers["content-length"]?.toIntOrNull() ?: 0
                     if (length != 13) {
