@@ -171,7 +171,7 @@ class LauncherActivity : Activity() {
             "Opus voice: recording, CID storage, chunked BLE send/receive, and playback are connected; microphone permission is requested only when recording.",
             "Wi-Fi Aware: discovery and 13-byte RP13 message transport are connected when supported and permissioned; no voice channel or MNP forwarding over Aware yet.",
             "VPN/TUN forwarding: not yet connected.",
-            "RP13E production authentication: not yet connected; the imported Android host still uses its development unsigned namespace."
+            "RP13E peer authentication: not connected. Unsigned and unverified resource admission is disabled; publisher-authenticated resources remain unavailable."
         ).joinToString("\n\n")
     }
 
