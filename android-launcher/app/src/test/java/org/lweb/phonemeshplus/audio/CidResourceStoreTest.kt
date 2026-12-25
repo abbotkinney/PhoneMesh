@@ -72,6 +72,22 @@ class CidResourceStoreTest {
                 .put("body_b64", android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)))
         assertNull(CidResourceStore.persistVerifiedResponse(context, mismatch.toString()))
         assertFalse(store.hasVerifiedCid("0".repeat(64), System.currentTimeMillis() / 1000L))
+
+        val mismatchedEnvelope = org.json.JSONObject()
+            .put("accepted", true)
+            .put("expected_resource_cid", "0".repeat(64))
+            .put("resource_blob", org.json.JSONObject()
+                .put("cid", cid)
+                .put("body_b64", android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)))
+        assertNull(CidResourceStore.persistVerifiedResponse(context, mismatchedEnvelope.toString()))
+
+        val rejected = org.json.JSONObject()
+            .put("accepted", false)
+            .put("expected_resource_cid", cid)
+            .put("resource_blob", org.json.JSONObject()
+                .put("cid", cid)
+                .put("body_b64", android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)))
+        assertNull(CidResourceStore.persistVerifiedResponse(context, rejected.toString()))
     }
 
     @Test fun verifiedIngressRejectsOversizedAndMalformedResponses() {
