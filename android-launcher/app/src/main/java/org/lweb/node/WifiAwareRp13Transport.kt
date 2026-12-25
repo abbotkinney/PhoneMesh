@@ -83,6 +83,9 @@ class WifiAwareRp13Transport(
         override fun onPublishStarted(session: PublishDiscoverySession) {
             publish = session
         }
+        override fun onMessageReceived(peerHandle: android.net.wifi.aware.PeerHandle, message: ByteArray) {
+            handleMessage(message)
+        }
         override fun onSessionConfigFailed() { Log.w(TAG, "Wi-Fi Aware publish configuration failed") }
     }
 
@@ -108,14 +111,18 @@ class WifiAwareRp13Transport(
         }
 
         override fun onMessageReceived(peerHandle: android.net.wifi.aware.PeerHandle, message: ByteArray) {
-            if (!running.get() || message.size != MAX_FRAME) {
-                Log.w(TAG, "Dropped non-v1 RP13 payload over Wi-Fi Aware: ${message.size} bytes")
-                return
-            }
-            onFrame(message.copyOf())
+            handleMessage(message)
         }
 
         override fun onSessionConfigFailed() { Log.w(TAG, "Wi-Fi Aware subscribe configuration failed") }
+    }
+
+    private fun handleMessage(message: ByteArray) {
+        if (!running.get() || message.size != MAX_FRAME) {
+            Log.w(TAG, "Dropped non-v1 RP13 payload over Wi-Fi Aware: ${message.size} bytes")
+            return
+        }
+        onFrame(message.copyOf())
     }
 
     private fun fetchLocalHello(): ByteArray? {
