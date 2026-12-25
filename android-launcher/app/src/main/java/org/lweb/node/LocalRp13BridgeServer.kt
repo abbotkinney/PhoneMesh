@@ -94,37 +94,15 @@ class LocalRp13BridgeServer(
                     return
                 }
                 if (method == "GET" && path == "/v1/messages") {
-                    val ble = transport ?: throw IllegalStateException("ble_unavailable")
-                    val messages = ble.drainApplicationMessages()
-                    respond(socket, 200, JSONObject().put("messages", messages), corsOrigin = if (cors) origin else null)
+                    respond(socket, 503, JSONObject().put(
+                        "error", "authenticated_application_channel_unavailable"
+                    ), corsOrigin = if (cors) origin else null)
                     return
                 }
                 if (method == "POST" && path == "/v1/message/send") {
-                    val length = headers["content-length"]?.toIntOrNull() ?: 0
-                    if (length !in 1..12288) {
-                        respond(socket, 400, JSONObject().put("error", "message_body_size_invalid"), corsOrigin = if (cors) origin else null)
-                        return
-                    }
-                    val body = ByteArray(length)
-                    var offset = 0
-                    while (offset < body.size) {
-                        val count = input.read(body, offset, body.size - offset)
-                        if (count <= 0) break
-                        offset += count
-                    }
-                    if (offset != body.size) {
-                        respond(socket, 400, JSONObject().put("error", "incomplete_message"), corsOrigin = if (cors) origin else null)
-                        return
-                    }
-                    val message = JSONObject(body.toString(Charsets.UTF_8))
-                    if (message.optString("schema") != "lweb.app-message/1") {
-                        respond(socket, 400, JSONObject().put("error", "unsupported_message_schema"), corsOrigin = if (cors) origin else null)
-                        return
-                    }
-                    val ble = transport ?: throw IllegalStateException("ble_unavailable")
-                    val peers = ble.sendApplicationMessage(message)
-                    respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers)
-                        .put("type", message.optString("type")), corsOrigin = if (cors) origin else null)
+                    respond(socket, 503, JSONObject().put(
+                        "error", "authenticated_application_channel_unavailable"
+                    ), corsOrigin = if (cors) origin else null)
                     return
                 }
                 if (method == "POST" && path == "/v1/wifi-aware/send") {
