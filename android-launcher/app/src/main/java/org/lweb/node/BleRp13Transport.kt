@@ -64,6 +64,8 @@ class BleRp13Transport(private val context: Context) {
     private val ingressExecutor = Executors.newSingleThreadExecutor()
     private var presenceTask: ScheduledFuture<*>? = null
     @Volatile private var running = false
+    @Volatile private var advertisingActive = false
+    @Volatile private var scanningActive = false
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
