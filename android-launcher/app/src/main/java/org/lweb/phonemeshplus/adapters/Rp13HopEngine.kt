@@ -11,7 +11,7 @@ import java.security.MessageDigest
  * inserts commit atomically.
  */
 interface Rp13HopReceiver {
-    override fun receive(
+    fun receive(
         wireFrame: ByteArray,
         nowUnix: Long,
         ledgerTtlSeconds: Long,
@@ -46,13 +46,13 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
      * @param resourceReady must confirm the associated LWeb resource is present
      * locally and verified before hasResourceBlob traffic is relayed.
      */
-    fun receive(
+    override fun receive(
         wireFrame: ByteArray,
         nowUnix: Long,
         ledgerTtlSeconds: Long,
         targets: List<HopTarget>,
         shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
-        resourceReady: (ByteArray) -> Boolean = { false }
+        resourceReady: (ByteArray) -> Boolean
     ): Result {
         require(Rp13MnpContract.isValidWireFrame(wireFrame)) {
             "Hop engine accepts exactly 13-byte RP13 or 14-byte RP13+MNP"
