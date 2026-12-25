@@ -43,6 +43,8 @@ class WifiAwareRp13Transport(
     private var subscribe: SubscribeDiscoverySession? = null
     private val peers = java.util.concurrent.ConcurrentHashMap<Int, android.net.wifi.aware.PeerHandle>()
 
+    fun isRunning(): Boolean = running.get()
+
     fun hasPermissions(): Boolean {
         val required = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
             else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
