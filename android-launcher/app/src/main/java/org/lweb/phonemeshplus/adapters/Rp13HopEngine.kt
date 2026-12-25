@@ -10,7 +10,18 @@ import java.security.MessageDigest
  * before a relay copy is queued. The SQLite ledger and all fan-out queue
  * inserts commit atomically.
  */
-class Rp13HopEngine(private val store: MeshSqliteStore) {
+interface Rp13HopReceiver {
+    override fun receive(
+        wireFrame: ByteArray,
+        nowUnix: Long,
+        ledgerTtlSeconds: Long,
+        targets: List<Rp13HopEngine.HopTarget>,
+        shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
+        resourceReady: (ByteArray) -> Boolean = { false }
+    ): Rp13HopEngine.Result
+}
+
+class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
 
     data class HopTarget(val peerId: String, val transport: String) {
         init { require(peerId.isNotBlank() && transport.isNotBlank()) }
