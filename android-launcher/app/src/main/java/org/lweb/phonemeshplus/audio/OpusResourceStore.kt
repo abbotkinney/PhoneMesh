@@ -63,7 +63,10 @@ class OpusResourceStore(context: Context) :
                 put("created_unix", nowUnix)
                 put("expires_unix", expires)
             }
-            db.insertWithOnConflict("opus_blobs", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            val inserted = db.insertWithOnConflict(
+                "opus_blobs", null, values, SQLiteDatabase.CONFLICT_REPLACE
+            )
+            if (inserted == -1L) return null
             db.setTransactionSuccessful()
             return hash
         } finally {
