@@ -19,8 +19,6 @@ class OpusResourceStore(context: Context) :
         const val DEFAULT_TTL_SECONDS = 604_800L
         const val MAX_TTL_SECONDS = 604_800L
         const val MAX_BLOB_BYTES = 32_768
-        private val OGG_CAPTURE = byteArrayOf(0x4f, 0x67, 0x67, 0x53)
-        private val OPUS_HEAD = "OpusHead".toByteArray(Charsets.US_ASCII)
     }
 
     override fun onCreate(db: SQLiteDatabase) {
