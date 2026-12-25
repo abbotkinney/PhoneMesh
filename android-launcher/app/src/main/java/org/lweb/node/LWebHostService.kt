@@ -22,7 +22,6 @@ class LWebHostService : Service() {
 
     private var bleTransport: BleRp13Transport? = null
     private var localBridge: LocalRp13BridgeServer? = null
-    private var mnpRouter: Rp13MnpBleRouter? = null
     private var usbTransport: UsbCdcRp13Transport? = null
     private var wifiAwareTransport: WifiAwareRp13Transport? = null
 
@@ -60,10 +59,6 @@ class LWebHostService : Service() {
                 try {
                     transport.start()
                     bleTransport = transport
-                    mnpRouter?.close()
-                    val router = Rp13MnpBleRouter(this, transport)
-                    mnpRouter = router
-                    transport.onMnpFrameReceived = { frame, peer -> router.receive(frame, peer) }
                     updateNotification("LWeb node " + result + " · BLE transport active")
                 } catch (bleError: Exception) {
                     transport.stop()
@@ -118,9 +113,6 @@ class LWebHostService : Service() {
     override fun onDestroy() {
         try { localBridge?.stop() } catch (_: Exception) { }
         localBridge = null
-        bleTransport?.onMnpFrameReceived = null
-        try { mnpRouter?.close() } catch (_: Exception) { }
-        mnpRouter = null
         try { usbTransport?.stop() } catch (_: Exception) { }
         usbTransport = null
         try { wifiAwareTransport?.stop() } catch (_: Exception) { }
