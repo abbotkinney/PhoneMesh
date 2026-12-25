@@ -148,16 +148,8 @@ class OpusVmAudio(context: Context) {
         }
     }
 
-    private fun isOggOpus(bytes: ByteArray): Boolean {
-        if (bytes.size < 36 || !bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(0x4f, 0x67, 0x67, 0x53))) {
-            return false
-        }
-        val marker = "OpusHead".toByteArray(Charsets.US_ASCII)
-        val end = minOf(bytes.size, 512)
-        return (0..(end - marker.size)).any { offset ->
-            bytes.copyOfRange(offset, offset + marker.size).contentEquals(marker)
-        }
-    }
+    private fun isOggOpus(bytes: ByteArray): Boolean =
+        OggOpusValidator.isValid(bytes, OpusResourceStore.MAX_BLOB_BYTES)
 
     private fun stopPlaybackLocked(target: MediaPlayer?) {
         val current = play ?: return
