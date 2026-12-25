@@ -1,0 +1,149 @@
+package org.lweb.node
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.wifi.aware.AttachCallback
+import android.net.wifi.aware.DiscoverySession
+import android.net.wifi.aware.DiscoverySessionCallback
+import android.net.wifi.aware.PublishConfig
+import android.net.wifi.aware.PublishDiscoverySession
+import android.net.wifi.aware.SubscribeConfig
+import android.net.wifi.aware.SubscribeDiscoverySession
+import android.net.wifi.aware.WifiAwareManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.core.content.ContextCompat
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Wi-Fi Aware discovery plus connectionless RP13 frame transport.
+ * Only exact 13-byte RP13 frames are admitted here; MNP's additional bridge
+ * byte is deliberately not interpreted by this transport. PeerHandle is
+ * transient discovery attribution, never an authenticated node identity.
+ */
+class WifiAwareRp13Transport(
+    private val context: Context,
+    private val onFrame: (ByteArray) -> Unit
+) {
+    companion object {
+        private const val TAG = "LWebAware"
+        private const val SERVICE_NAME = "org.lweb.rp13.v1"
+        private const val MAX_FRAME = 13
+    }
+
+    private val running = AtomicBoolean(false)
+    private val handler = Handler(Looper.getMainLooper())
+    private var manager: WifiAwareManager? = null
+    private var publish: PublishDiscoverySession? = null
+    private var subscribe: SubscribeDiscoverySession? = null
+    private val peers = java.util.concurrent.ConcurrentHashMap<Int, android.net.wifi.aware.PeerHandle>()
+
+    fun hasPermissions(): Boolean {
+        val required = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) required.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        return required.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun start(): Boolean {
+        if (!hasPermissions()) return false
+        val aware = context.getSystemService(Context.WIFI_AWARE_SERVICE) as? WifiAwareManager ?: return false
+        if (!aware.isAvailable || !running.compareAndSet(false, true)) return false
+        manager = aware
+        aware.attach(object : AttachCallback() {
+            override fun onAttached(session: android.net.wifi.aware.WifiAwareSession) {
+                if (!running.get()) { session.close(); return }
+                try {
+                    session.publish(PublishConfig.Builder().setServiceName(SERVICE_NAME).build(),
+                        publishCallback, handler)
+                    session.subscribe(SubscribeConfig.Builder().setServiceName(SERVICE_NAME).build(),
+                        subscribeCallback, handler)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Could not open Wi-Fi Aware discovery sessions", error)
+                    stop()
+                }
+            }
+
+            override fun onAttachFailed() {
+                Log.w(TAG, "Wi-Fi Aware attach failed")
+                stop()
+            }
+        }, handler)
+        return true
+    }
+
+    private val publishCallback = object : DiscoverySessionCallback() {
+        override fun onPublishStarted(session: PublishDiscoverySession) {
+            publish = session
+        }
+        override fun onSessionConfigFailed() { Log.w(TAG, "Wi-Fi Aware publish configuration failed") }
+    }
+
+    private val subscribeCallback = object : DiscoverySessionCallback() {
+        override fun onSubscribeStarted(session: SubscribeDiscoverySession) {
+            subscribe = session
+        }
+
+        override fun onServiceDiscovered(
+            peerHandle: android.net.wifi.aware.PeerHandle,
+            serviceSpecificInfo: ByteArray?,
+            matchFilter: List<ByteArray>
+        ) {
+            if (!running.get()) return
+            peers[peerHandle.hashCode()] = peerHandle
+            fetchLocalHello()?.let { frame ->
+                try {
+                    subscribe?.sendMessage(peerHandle, 1, frame)
+                } catch (error: Exception) {
+                    Log.w(TAG, "RP13 HELLO send over Wi-Fi Aware failed", error)
+                }
+            }
+        }
+
+        override fun onMessageReceived(peerHandle: android.net.wifi.aware.PeerHandle, message: ByteArray) {
+            if (!running.get() || message.size != MAX_FRAME) {
+                Log.w(TAG, "Dropped non-v1 RP13 payload over Wi-Fi Aware: ${message.size} bytes")
+                return
+            }
+            onFrame(message.copyOf())
+        }
+
+        override fun onSessionConfigFailed() { Log.w(TAG, "Wi-Fi Aware subscribe configuration failed") }
+    }
+
+    private fun fetchLocalHello(): ByteArray? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL("http://127.0.0.1:8765/v1/hello").openConnection() as HttpURLConnection
+            connection.connectTimeout = 1500
+            connection.readTimeout = 1500
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val hex = org.json.JSONObject(body).getString("frame_hex")
+            if (hex.length != 26 || hex.any { it.digitToIntOrNull(16) == null }) null
+            else ByteArray(13) { index -> hex.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not obtain local RP13 HELLO", error)
+            null
+        } finally { connection?.disconnect() }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stop() {
+        if (!running.compareAndSet(true, false)) return
+        try { publish?.close() } catch (_: Exception) { }
+        try { subscribe?.close() } catch (_: Exception) { }
+        publish = null
+        subscribe = null
+        peers.clear()
+        try { manager?.detach() } catch (_: Exception) { }
+        manager = null
+    }
+}
