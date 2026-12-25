@@ -96,7 +96,7 @@ class LWebHostService : Service() {
                 val aware = WifiAwareRp13Transport(this, ::postWifiAwareFrame)
                 if (aware.start()) {
                     wifiAwareTransport = aware
-                    updateNotification("LWeb node " + result + " · Wi-Fi Aware discovery active")
+                    updateNotification("LWeb node " + result + " · Wi-Fi Aware attach requested; discovery pending")
                 } else {
                     wifiAwareTransport = null
                     updateNotification("LWeb node " + result + " · Wi-Fi Aware unsupported, unavailable, or permission denied")
