@@ -64,11 +64,7 @@ class LWebHostService : Service() {
                     val router = Rp13MnpBleRouter(this, transport)
                     mnpRouter = router
                     transport.onMnpFrameReceived = { frame, peer -> router.receive(frame, peer) }
-                    localBridge?.stop()
-                    val bridge = LocalRp13BridgeServer(transport, usbSend = usbTransport?.let { serial -> { frame -> serial.sendFrame(frame) } })
-                    bridge.start()
-                    localBridge = bridge
-                    updateNotification("LWeb node " + result + " · BLE + Canoe message bridge active")
+                    updateNotification("LWeb node " + result + " · BLE transport active")
                 } catch (bleError: Exception) {
                     transport.stop()
                     throw bleError
@@ -77,6 +73,20 @@ class LWebHostService : Service() {
                 bleTransport = null
                 updateNotification("LWeb node " + result + " · BLE unavailable: " +
                     (bleError.message ?: "permission or adapter unavailable"))
+            }
+            // The local bridge is independent of BLE: USB CDC outbound remains
+            // available even when the phone's Bluetooth adapter cannot start.
+            try {
+                localBridge?.stop()
+                val bridge = LocalRp13BridgeServer(
+                    transport = bleTransport,
+                    usbSend = usbTransport?.let { serial -> { frame -> serial.sendFrame(frame) } }
+                )
+                bridge.start()
+                localBridge = bridge
+            } catch (bridgeError: Exception) {
+                localBridge = null
+                android.util.Log.w("LWebBridge", "Local transport bridge startup failed", bridgeError)
             }
             try {
                 wifiAwareTransport?.stop()
