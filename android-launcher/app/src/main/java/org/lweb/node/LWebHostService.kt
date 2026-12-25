@@ -93,7 +93,7 @@ class LWebHostService : Service() {
                 val aware = WifiAwareRp13Transport(this, ::postWifiAwareFrame)
                 if (aware.start()) {
                     wifiAwareTransport = aware
-                    updateNotification("LWeb node " + result + " · BLE + Wi-Fi Aware discovery active")
+                    updateNotification("LWeb node " + result + " · BLE + Wi-Fi Aware discovery starting")
                 } else {
                     wifiAwareTransport = null
                     updateNotification("LWeb node " + result + " · Wi-Fi Aware unsupported, unavailable, or permission denied")
@@ -102,7 +102,9 @@ class LWebHostService : Service() {
                 wifiAwareTransport = null
                 android.util.Log.w("LWebAware", "Wi-Fi Aware startup failed", awareError)
             }
+            publishTransportStatus()
         } catch (error: Exception) {
+            publishTransportStatus()
             updateNotification("LWeb host failed: " + (error.message ?: "startup error"))
             stopSelf(startId)
         }
@@ -119,6 +121,7 @@ class LWebHostService : Service() {
         usbTransport = null
         try { wifiAwareTransport?.stop() } catch (_: Exception) { }
         wifiAwareTransport = null
+        publishTransportStatus()
         try { bleTransport?.stop() } catch (_: Exception) { }
         bleTransport = null
         try {
@@ -127,6 +130,44 @@ class LWebHostService : Service() {
             }
         } catch (_: Exception) { }
         super.onDestroy()
+    }
+
+
+    private fun publishTransportStatus() {
+        val ble = try {
+            val status = bleTransport?.statusJson()
+            when {
+                status == null -> "inactive"
+                status.optBoolean("running", false) -> "active"
+                else -> "inactive"
+            }
+        } catch (_: Exception) { "unknown" }
+        val usb = if (usbTransport?.isRunning() == true) "active" else "inactive"
+        val aware = if (wifiAwareTransport?.isRunning() == true) "starting" else "inactive"
+        val bleStatus = try { bleTransport?.statusJson() } catch (_: Exception) { null }
+        val report = org.json.JSONObject()
+            .put("ble", ble)
+            .put("usb_cdc", usb)
+            .put("wifi_aware", aware)
+            .put("ble_connected_peers", bleStatus?.optInt("connected_peers", 0) ?: 0)
+            .put("ble_pending_frames", bleStatus?.optInt("pending_frames", 0) ?: 0)
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL("http://127.0.0.1:8765/v1/transport/status").openConnection() as HttpURLConnection
+            connection.connectTimeout = 1500
+            connection.readTimeout = 1500
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            val bytes = report.toString().toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+            if (connection.responseCode !in 200..299) {
+                android.util.Log.w("LWebHealth", "Transport status rejected: HTTP " + connection.responseCode)
+            }
+        } catch (error: Exception) {
+            android.util.Log.w("LWebHealth", "Could not publish transport status", error)
+        } finally { connection?.disconnect() }
     }
 
     private fun postWifiAwareFrame(frame: ByteArray) {
