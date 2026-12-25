@@ -168,7 +168,7 @@ class LWebNodeActivity : Activity() {
             setOnClickListener { checkHost() }
         })
         content.addView(TextView(this).apply {
-            text = "Tailnet APIs are read-only. RP13 frame ingress is loopback-only for the native BLE adapter. A peer label is attribution, not authentication."
+            text = "Tailnet APIs are read-only. Loopback RP13 ingress acknowledges HELLO discovery only; state-changing frames and application messages are rejected until signed peer authentication is connected."
             textSize = 13f
             setPadding(0, 24, 0, 0)
         })
