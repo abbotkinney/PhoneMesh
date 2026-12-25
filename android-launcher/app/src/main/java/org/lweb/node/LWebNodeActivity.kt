@@ -90,14 +90,14 @@ class LWebNodeActivity : Activity() {
         })
 
         content.addView(Button(this).apply {
-            text = "Copy Canoe map address"
+            text = "Copy private node map URL"
             setOnClickListener {
                 val address = TailnetAddress.find()
                 if (address != null) {
                     val mapUrl = "http://" + address + ":" + LWebHostService.PORT + "/map"
                     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("LWeb node map", mapUrl))
-                    status.text = "Copied " + mapUrl + ". Open it in Canoe on the other phone."
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Private LWeb node map", mapUrl))
+                    status.text = "Copied private map URL. Open it in a browser connected to the same Tailscale network."
                 } else status.text = "No Tailscale IPv4 address detected."
             }
         })
