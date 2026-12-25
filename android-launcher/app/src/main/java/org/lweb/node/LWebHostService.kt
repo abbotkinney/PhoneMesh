@@ -9,10 +9,8 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import java.net.HttpURLConnection
 import java.net.URL
-import org.json.JSONObject
 import org.lweb.phonemeshplus.audio.CidResourceStore
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -30,7 +28,6 @@ class LWebHostService : Service() {
     private var mnpRouter: Rp13MnpBleRouter? = null
     private var usbTransport: UsbCdcRp13Transport? = null
     private var wifiAwareTransport: WifiAwareRp13Transport? = null
-    private var cidResourceStore: CidResourceStore? = null
     private val healthHandler = Handler(Looper.getMainLooper())
     private val healthReporter = object : Runnable {
         override fun run() {
@@ -50,7 +47,6 @@ class LWebHostService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, notification("Starting private LWeb node…"))
-        if (cidResourceStore == null) cidResourceStore = CidResourceStore(this)
         val address = TailnetAddress.find()
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
@@ -141,8 +137,6 @@ class LWebHostService : Service() {
         publishTransportStatus()
         try { bleTransport?.stop() } catch (_: Exception) { }
         bleTransport = null
-        try { cidResourceStore?.close() } catch (_: Exception) { }
-        cidResourceStore = null
         try {
             if (Python.isStarted()) {
                 Python.getInstance().getModule("lweb_android_host").callAttr("stop_server")
@@ -190,24 +184,8 @@ class LWebHostService : Service() {
     }
 
     private fun acceptPublishedResource(response: String) {
-        val blob = JSONObject(response).optJSONObject("resource_blob") ?: return
-        val expectedCid = blob.optString("cid").lowercase()
-        if (!expectedCid.matches(Regex("^[0-9a-f]{64}$"))) return
-        val encoded = blob.optString("body_b64")
-        if (encoded.isBlank() || encoded.length > 44_000) return
-        val bytes = try { Base64.decode(encoded, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return }
-        if (bytes.isEmpty() || bytes.size > CidResourceStore.MAX_BLOB_BYTES) return
-        val store = cidResourceStore ?: return
-        // Verify before storage; putByCid computes its own key and never trusts
-        // the peer/host-supplied CID as the content address.
-        if (store.cidFor(bytes) != expectedCid) {
-            android.util.Log.e("LWebResource", "Rejected published resource: CID does not match body")
-            return
-        }
-        val storedCid = store.putByCid(bytes, System.currentTimeMillis() / 1000L)
-        if (storedCid != expectedCid || !store.hasVerifiedCid(expectedCid, System.currentTimeMillis() / 1000L)) {
-            android.util.Log.e("LWebResource", "Published resource failed local CID-store verification")
-        }
+        val cid = CidResourceStore.persistVerifiedResponse(this, response)
+        if (cid != null) android.util.Log.i("LWebResource", "Stored verified resource CID " + cid)
     }
 
     private fun postFrame(frame: ByteArray, tag: String) {
