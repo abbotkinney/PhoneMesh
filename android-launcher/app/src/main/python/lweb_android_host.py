@@ -24,7 +24,6 @@ from lweb_resource_library import LWebResourceLibrary
 from lweb_map_ui import HTML as MAP_HTML
 from lweb_map_runtime import LWebMapRuntime
 from rp13_engine import UnifiedRP13Engine
-from stateless_fax_bridge import FaxTransferCollector, FaxTransferError, StatelessFaxResourceBridge
 import rp13_codec
 
 _lock = threading.RLock()
@@ -34,8 +33,6 @@ _resource_engine = None
 _rp13_engine = None
 _map_runtime = None
 _local_node_id = None
-_fax_collector = None
-_fax_bridge = None
 _host_started_at = time.monotonic()
 
 
@@ -70,7 +67,7 @@ def _load_node_id(root: str) -> int:
 
 
 def _open_engine(root: str):
-    global _library, _resource_engine, _rp13_engine, _map_runtime, _local_node_id, _fax_collector, _fax_bridge, _host_started_at
+    global _library, _resource_engine, _rp13_engine, _map_runtime, _local_node_id, _host_started_at
     _library = LWebResourceLibrary(Path(root) / "resource-library")
     _resource_engine = LWebResourceEngine(library=_library)
     # Fail closed until the production publisher-key verifier is provisioned.
@@ -78,9 +75,7 @@ def _open_engine(root: str):
     _resource_engine.register_namespace("venice", allow_unsigned=False)
     _rp13_engine = UnifiedRP13Engine(_build_anchor_bytes())
     _map_runtime = LWebMapRuntime(_rp13_engine, _resource_engine)
-    _fax_collector = FaxTransferCollector(max_inflight=8, ttl_ms=120_000)
     _local_node_id = _load_node_id(root)
-    _fax_bridge = StatelessFaxResourceBridge(_map_runtime, namespace_authority="venice", publisher_id=f"android-node-{_local_node_id}")
     _host_started_at = time.monotonic()
     _map_runtime.nodes[f"local:{_local_node_id}"] = {
         "id": f"local:{_local_node_id}", "label": f"This phone ({_local_node_id})",
@@ -361,11 +356,11 @@ def start_server(root: str, bind_host: str | None = None, port: int = 8765) -> s
 
 
 def stop_server() -> None:
-    global _servers, _library, _resource_engine, _rp13_engine, _map_runtime, _local_node_id, _fax_collector, _fax_bridge
+    global _servers, _library, _resource_engine, _rp13_engine, _map_runtime, _local_node_id
     with _lock:
         servers, library = _servers, _library
         _servers = []
-        _library = _resource_engine = _rp13_engine = _map_runtime = _local_node_id = _fax_collector = _fax_bridge = None
+        _library = _resource_engine = _rp13_engine = _map_runtime = _local_node_id = None
     for server in servers:
         server.shutdown()
         server.server_close()
