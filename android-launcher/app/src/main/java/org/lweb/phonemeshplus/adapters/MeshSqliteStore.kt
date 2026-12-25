@@ -188,12 +188,12 @@ class MeshSqliteStore(context: Context) :
         priority: Int,
         hopClass: Int,
         lastSeenUnix: Long,
-        peerId: String,
-        transport: String,
-        outboundFrame: ByteArray
+        targets: List<Pair<String, String>>,
+        outboundFrame: ByteArray?
     ): Boolean {
         require(coreHash16.size == 16)
-        require(Rp13MnpContract.isValidWireFrame(outboundFrame))
+        require(outboundFrame == null || Rp13MnpContract.isValidWireFrame(outboundFrame))
+        require(outboundFrame == null || targets.isNotEmpty())
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -209,12 +209,16 @@ class MeshSqliteStore(context: Context) :
             )
             if (inserted == -1L) return false
 
-            val queued = ContentValues().apply {
-                put("peer_id", peerId); put("transport", transport)
-                put("frame", outboundFrame); put("queued_at_ms", lastSeenUnix * 1000L)
-                put("priority", priority)
+            if (outboundFrame != null) {
+                targets.distinct().forEach { (peerId, transport) ->
+                    val queued = ContentValues().apply {
+                        put("peer_id", peerId); put("transport", transport)
+                        put("frame", outboundFrame); put("queued_at_ms", lastSeenUnix * 1000L)
+                        put("priority", priority)
+                    }
+                    db.insertOrThrow("frame_queue", null, queued)
+                }
             }
-            db.insertOrThrow("frame_queue", null, queued)
             db.setTransactionSuccessful()
             return true
         } finally { db.endTransaction() }
