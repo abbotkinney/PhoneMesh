@@ -30,7 +30,7 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
 
     enum class Status {
         QUEUED, ACCEPTED_LOCAL_ONLY, HOP_LIMIT_EXHAUSTED, DUPLICATE,
-        RESOURCE_NOT_READY, POLICY_BLOCKED
+        RESOURCE_NOT_READY, ADMISSION_REJECTED, POLICY_BLOCKED
     }
 
     data class Result(
