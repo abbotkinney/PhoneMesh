@@ -75,6 +75,9 @@ class UsbCdcRp13Transport(
     @Synchronized
     fun sendFrame(frame: ByteArray) {
         require(frame.size == 13) { "USB serial RP13 payload must be exactly 13 bytes" }
+        require((frame[0].toInt() and 0x3f) == 0x01) {
+            "Unauthenticated USB transport sends HELLO discovery frames only"
+        }
         val conn = connection ?: throw IllegalStateException("USB serial transport is not running")
         val endpoint = output ?: throw IllegalStateException("USB serial OUT endpoint unavailable")
         val encoded = slipEncode(frame)
