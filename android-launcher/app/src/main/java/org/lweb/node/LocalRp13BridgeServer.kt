@@ -118,6 +118,11 @@ class LocalRp13BridgeServer(
                         offset += count
                     }
                     if (offset != 13) { respond(socket, 400, JSONObject().put("error", "incomplete_frame"), corsOrigin = if (cors) origin else null); return }
+                    if ((frame[0].toInt() and 0x3f) != 0x01) {
+                        respond(socket, 403, JSONObject().put("error", "unauthenticated_transport_hello_only"),
+                            corsOrigin = if (cors) origin else null)
+                        return
+                    }
                     val sender = wifiAwareSend ?: throw IllegalStateException("wifi_aware_unavailable")
                     val peers = sender(frame)
                     respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers).put("transport", "wifi-aware"), corsOrigin = if (cors) origin else null)
@@ -138,6 +143,11 @@ class LocalRp13BridgeServer(
                     }
                     if (offset != 13) {
                         respond(socket, 400, JSONObject().put("error", "incomplete_frame"), corsOrigin = if (cors) origin else null)
+                        return
+                    }
+                    if ((frame[0].toInt() and 0x3f) != 0x01) {
+                        respond(socket, 403, JSONObject().put("error", "unauthenticated_transport_hello_only"),
+                            corsOrigin = if (cors) origin else null)
                         return
                     }
                     val sender = usbSend
@@ -161,6 +171,11 @@ class LocalRp13BridgeServer(
                         offset += count
                     }
                     if (offset != 13) { respond(socket, 400, JSONObject().put("error", "incomplete_frame"), corsOrigin = if (cors) origin else null); return }
+                    if ((frame[0].toInt() and 0x3f) != 0x01) {
+                        respond(socket, 403, JSONObject().put("error", "unauthenticated_transport_hello_only"),
+                            corsOrigin = if (cors) origin else null)
+                        return
+                    }
                     val ble = transport ?: throw IllegalStateException("ble_unavailable")
                     val peers = ble.sendFrame(frame)
                     respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers), corsOrigin = if (cors) origin else null)
