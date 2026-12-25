@@ -119,7 +119,7 @@ class LWebNodeActivity : Activity() {
         })
 
         content.addView(TextView(this).apply {
-            text = "Nearby phones exchange canonical 13-byte RP13 HELLO frames plus a separate bounded LWeb application channel for OSCAR, five-bit parent-child PHY negotiation, and voice messages. The map is served privately over Tailscale. BLE uses documented Android APIs and does not impersonate Apple or Google beacon services."
+            text = "Nearby phones exchange canonical 13-byte RP13 HELLO frames and bounded LWeb application messages over BLE. Opus voice uses this channel. OSCAR and Sigil message types are transport-ready, but their application state machines are not wired into this screen yet. The map is served privately over Tailscale. BLE uses documented Android APIs and does not impersonate Apple or Google beacon services."
             textSize = 13f
             setPadding(0, 18, 0, 0)
         })
