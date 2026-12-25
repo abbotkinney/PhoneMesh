@@ -99,6 +99,29 @@ class Rp13MnpContractTest {
         store.close()
     }
 
+
+    @Test fun policyBlockedHopCanBeRetriedAfterRouteClassBecomesAvailable() {
+        val store = MeshSqliteStore(RuntimeEnvironment.getApplication())
+        val engine = Rp13HopEngine(store)
+        val core = ByteArray(13) { (it + 3).toByte() }
+        val packet = Rp13MnpContract.attachMnpBridge(core, Rp13MnpContract.MnpBridge(
+            3, false, false, Rp13MnpContract.HopClass.DIRECT_UNICAST
+        ))
+        val blocked = engine.receive(
+            packet, 1700000000L, 300L, emptyList(), { false }
+        )
+        assertEquals(Rp13HopEngine.Status.POLICY_BLOCKED, blocked.status)
+
+        val retried = engine.receive(
+            packet, 1700000001L, 300L,
+            listOf(Rp13HopEngine.HopTarget("next-hop", "ble-gatt")),
+            { true }
+        )
+        assertEquals(Rp13HopEngine.Status.QUEUED, retried.status)
+        assertEquals(1, retried.queuedTargets)
+        store.close()
+    }
+
     @Test fun resourceBlobIsRejectedByDefaultWithoutVerifier() {
         val engine = Rp13HopEngine(MeshSqliteStore(RuntimeEnvironment.getApplication()))
         val core = ByteArray(13) { (it + 1).toByte() }
