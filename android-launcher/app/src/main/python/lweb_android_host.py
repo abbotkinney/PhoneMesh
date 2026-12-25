@@ -6,6 +6,7 @@ an unauthenticated write endpoint to other tailnet devices.
 """
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import hashlib
@@ -399,11 +400,31 @@ class _Handler(BaseHTTPRequestHandler):
             # Only expose a CID after the completed FAX transfer has been
             # reconstructed and published by the authoritative resource engine.
             # Other RP13 events have no resolved resource CID at this ingress.
-            "expected_resource_cid": fax_result["cid"] if fax_result is not None else None,
+            "expected_resource_cid": None,
+            "resource_blob": None,
             "peer_context_is_authentication": False,
         }
         if fax_result is not None:
             payload["fax"] = fax_result
+            # Return bytes only after the authoritative engine resolves the exact
+            # just-published manifest as locally verified. The Android receiver
+            # independently checks SHA-256 before inserting into its CID store.
+            resolved = _resource_engine.resolve(
+                fax_result["resource"], now_s=int(time.time()),
+                policy=ResolvePolicy(allow_unverified=False),
+            )
+            if (
+                resolved.status.value in ("FOUND_LOCAL_CURRENT", "FOUND_LOCAL_STALE")
+                and resolved.cid == fax_result["cid"]
+                and isinstance(resolved.body, bytes)
+                and 0 < len(resolved.body) <= 32768
+                and hashlib.sha256(resolved.body).hexdigest() == fax_result["cid"]
+            ):
+                payload["expected_resource_cid"] = resolved.cid
+                payload["resource_blob"] = {
+                    "cid": resolved.cid,
+                    "body_b64": base64.b64encode(resolved.body).decode("ascii"),
+                }
         self._send(status, _json_bytes(payload))
 
     do_PUT = do_POST
