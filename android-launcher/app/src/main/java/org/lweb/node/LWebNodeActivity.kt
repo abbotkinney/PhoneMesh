@@ -9,6 +9,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
+import org.json.JSONObject
+import org.json.JSONArray
+import org.lweb.phonemeshplus.audio.OpusResourceStore
+import org.lweb.phonemeshplus.audio.OpusVmAudio
+import java.security.MessageDigest
+import java.util.UUID
 import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
@@ -22,14 +29,24 @@ import kotlin.concurrent.thread
 class LWebNodeActivity : Activity() {
     companion object {
         private const val BLE_PERMISSION_REQUEST = 1302
+        private const val VOICE_PERMISSION_REQUEST = 1303
+        private const val VOICE_CHUNK_BYTES = 5000
     }
 
     private lateinit var status: TextView
     private lateinit var hostInput: EditText
     private var ownTailnetAddress: String? = null
+    private lateinit var opusAudio: OpusVmAudio
+    private lateinit var opusStore: OpusResourceStore
+    private lateinit var voiceStatus: TextView
+    private var pendingVoiceBytes: ByteArray? = null
+    private data class VoiceAssembly(val hash: String, val chunks: Array<String?>)
+    private val voiceAssemblies = mutableMapOf<String, VoiceAssembly>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        opusAudio = OpusVmAudio(this)
+        opusStore = OpusResourceStore(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
@@ -86,6 +103,36 @@ class LWebNodeActivity : Activity() {
         })
 
         content.addView(TextView(this).apply {
+            text = "Voice messages"; textSize = 20f
+            setPadding(0, 28, 0, 8)
+        })
+        voiceStatus = TextView(this).apply {
+            text = "Opus voice is local until the LWeb BLE node is running."
+            textSize = 13f
+        }
+        content.addView(voiceStatus)
+        content.addView(Button(this).apply {
+            text = "Record voice message"
+            setOnClickListener { requestVoicePermissionAndRecord() }
+        })
+        content.addView(Button(this).apply {
+            text = "Stop recording and send"
+            setOnClickListener { stopAndSendVoice() }
+        })
+        content.addView(Button(this).apply {
+            text = "Check incoming voice messages"
+            setOnClickListener { fetchIncomingVoice() }
+        })
+        content.addView(Button(this).apply {
+            text = "Play received voice message"
+            setOnClickListener {
+                val bytes = pendingVoiceBytes
+                if (bytes != null && opusAudio.playOggBytes(bytes)) voiceStatus.text = "Playing received Opus voice message."
+                else voiceStatus.text = "No verified received voice message is ready."
+            }
+        })
+
+        content.addView(TextView(this).apply {
             text = "Connect to the other phone"; textSize = 20f
             setPadding(0, 28, 0, 8)
         })
@@ -133,6 +180,11 @@ class LWebNodeActivity : Activity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == VOICE_PERMISSION_REQUEST) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) beginVoiceRecording()
+            else voiceStatus.text = "Microphone permission was not granted."
+            return
+        }
         if (requestCode == BLE_PERMISSION_REQUEST) {
             val denied = grantResults.any { it != PackageManager.PERMISSION_GRANTED }
             if (denied) {
@@ -154,6 +206,132 @@ class LWebNodeActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
         else startService(serviceIntent)
         status.text = "Starting LWeb node at " + address + ":" + LWebHostService.PORT + " with BLE discovery."
+    }
+
+    private fun requestVoicePermissionAndRecord() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), VOICE_PERMISSION_REQUEST)
+        } else beginVoiceRecording()
+    }
+
+    private fun beginVoiceRecording() {
+        if (opusAudio.startRecording { bytes ->
+                runOnUiThread {
+                    if (bytes != null) persistAndSendVoice(bytes)
+                    else voiceStatus.text = "Voice recording did not produce a valid Opus file."
+                }
+            }) voiceStatus.text = "Recording locally. Maximum 15 seconds."
+        else voiceStatus.text = "Could not start Opus recording. Check microphone permission and device support."
+    }
+
+    private fun stopAndSendVoice() {
+        val bytes = opusAudio.stopRecording()
+        if (bytes == null) {
+            voiceStatus.text = "No active recording to stop."
+            return
+        }
+        persistAndSendVoice(bytes)
+    }
+
+    private fun persistAndSendVoice(bytes: ByteArray) {
+        val hash = opusStore.saveVerifiedOgg(bytes, System.currentTimeMillis() / 1000L)
+        if (hash == null) {
+            voiceStatus.text = "Recording failed Opus/CID validation."
+            return
+        }
+        voiceStatus.text = "Saved verified Opus resource " + hash.take(12) + "… Sending over BLE."
+        thread(name = "lweb-voice-send") {
+            val transferId = UUID.randomUUID().toString()
+            val count = (bytes.size + VOICE_CHUNK_BYTES - 1) / VOICE_CHUNK_BYTES
+            try {
+                for (index in 0 until count) {
+                    val start = index * VOICE_CHUNK_BYTES
+                    val end = minOf(bytes.size, start + VOICE_CHUNK_BYTES)
+                    val part = bytes.copyOfRange(start, end)
+                    val message = JSONObject()
+                        .put("schema", "lweb.app-message/1")
+                        .put("type", "voice.audio")
+                        .put("transfer_id", transferId)
+                        .put("index", index)
+                        .put("count", count)
+                        .put("sha256", hash)
+                        .put("data_b64", Base64.encodeToString(part, Base64.NO_WRAP))
+                    postLocalApplicationMessage(message)
+                }
+                runOnUiThread { voiceStatus.text = "Voice message queued to connected BLE peers. CID " + hash.take(12) + "…" }
+            } catch (error: Exception) {
+                runOnUiThread { voiceStatus.text = "Voice send failed: " + (error.message ?: "BLE node unavailable") }
+            }
+        }
+    }
+
+    private fun postLocalApplicationMessage(message: JSONObject) {
+        val bytes = message.toString().toByteArray(Charsets.UTF_8)
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL("http://127.0.0.1:8766/v1/message/send").openConnection() as HttpURLConnection
+            connection.connectTimeout = 3000
+            connection.readTimeout = 5000
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+            val code = connection.responseCode
+            if (code !in 200..299) throw IllegalStateException("local BLE bridge returned HTTP " + code)
+        } finally { connection?.disconnect() }
+    }
+
+    private fun fetchIncomingVoice() {
+        thread(name = "lweb-voice-receive") {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = URL("http://127.0.0.1:8766/v1/messages").openConnection() as HttpURLConnection
+                connection.connectTimeout = 3000
+                connection.readTimeout = 5000
+                val root = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val messages = root.optJSONArray("messages") ?: JSONArray()
+                var completed = 0
+                for (i in 0 until messages.length()) {
+                    val message = messages.optJSONObject(i) ?: continue
+                    if (message.optString("type") != "voice.audio") continue
+                    val id = message.optString("transfer_id")
+                    val hash = message.optString("sha256")
+                    val index = message.optInt("index", -1)
+                    val count = message.optInt("count", 0)
+                    if (id.isBlank() || !hash.matches(Regex("^[0-9a-f]{64}$")) || count !in 1..8 || index !in 0 until count) continue
+                    val assembly = voiceAssemblies.getOrPut(id) { VoiceAssembly(hash, arrayOfNulls(count)) }
+                    if (assembly.hash != hash || assembly.chunks.size != count) {
+                        voiceAssemblies.remove(id)
+                        continue
+                    }
+                    assembly.chunks[index] = message.optString("data_b64")
+                    if (assembly.chunks.all { it != null }) {
+                        val joined = assembly.chunks.joinToString("") { it!! }
+                        val bytes = Base64.decode(joined, Base64.DEFAULT)
+                        val actual = MessageDigest.getInstance("SHA-256").digest(bytes)
+                            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        if (actual == hash && opusStore.saveVerifiedOgg(bytes, System.currentTimeMillis() / 1000L) == hash) {
+                            pendingVoiceBytes = bytes
+                            completed++
+                        }
+                        voiceAssemblies.remove(id)
+                    }
+                }
+                runOnUiThread {
+                    voiceStatus.text = if (completed > 0) "Received and verified " + completed + " Opus voice message(s). Tap Play."
+                        else "No complete new voice messages received."
+                }
+            } catch (error: Exception) {
+                runOnUiThread { voiceStatus.text = "Cannot read BLE voice inbox: " + (error.message ?: "node not running") }
+            } finally { connection?.disconnect() }
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { opusAudio.release() }
+        runCatching { opusStore.close() }
+        super.onDestroy()
     }
 
     private fun isTailnetIpv4(value: String): Boolean {
