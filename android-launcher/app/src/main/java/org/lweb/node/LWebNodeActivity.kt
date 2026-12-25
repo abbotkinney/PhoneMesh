@@ -32,6 +32,8 @@ class LWebNodeActivity : Activity() {
         private const val BLE_PERMISSION_REQUEST = 1302
         private const val VOICE_PERMISSION_REQUEST = 1303
         private const val USB_PERMISSION_ACTION = "org.lweb.phonemeshplus.USB_PERMISSION"
+        private const val VOICE_PREFS = "phonemesh_local_voice"
+        private const val LAST_LOCAL_VOICE_HASH = "last_local_voice_sha256"
     }
 
     private lateinit var status: TextView
@@ -41,6 +43,7 @@ class LWebNodeActivity : Activity() {
     private lateinit var opusStore: OpusResourceStore
     private lateinit var voiceStatus: TextView
     private var pendingVoiceBytes: ByteArray? = null
+    private val voicePrefs by lazy { getSharedPreferences(VOICE_PREFS, MODE_PRIVATE) }
     private val usbPermissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != USB_PERMISSION_ACTION) return
@@ -141,9 +144,12 @@ class LWebNodeActivity : Activity() {
         content.addView(Button(this).apply {
             text = "Play saved local recording"
             setOnClickListener {
-                val bytes = pendingVoiceBytes
+                val savedHash = voicePrefs.getString(LAST_LOCAL_VOICE_HASH, null)
+                val bytes = savedHash?.let {
+                    opusStore.loadVerifiedOgg(it, System.currentTimeMillis() / 1000L)
+                } ?: pendingVoiceBytes
                 if (bytes != null && opusAudio.playOggBytes(bytes)) voiceStatus.text = "Playing saved local recording."
-                else voiceStatus.text = "No verified local recording is ready."
+                else voiceStatus.text = "No unexpired verified local recording is ready."
             }
         })
 
@@ -275,17 +281,18 @@ class LWebNodeActivity : Activity() {
             voiceStatus.text = "No active recording to stop."
             return
         }
-        persistAndSendVoice(bytes)
+        persistLocalVoice(bytes)
     }
 
-    private fun persistAndSendVoice(bytes: ByteArray) {
+    private fun persistLocalVoice(bytes: ByteArray) {
         val hash = opusStore.saveVerifiedOgg(bytes, System.currentTimeMillis() / 1000L)
         if (hash == null) {
             voiceStatus.text = "Recording failed Opus/CID validation."
             return
         }
         pendingVoiceBytes = bytes.copyOf()
-        voiceStatus.text = "Saved and verified locally. Network voice delivery is disabled pending authenticated peer transport. CID " + hash.take(12) + "…"
+        voicePrefs.edit().putString(LAST_LOCAL_VOICE_HASH, hash).apply()
+        voiceStatus.text = "Saved and verified locally. Network voice delivery is disabled. CID " + hash.take(12) + "…"
     }
 
     override fun onDestroy() {
