@@ -164,11 +164,18 @@ class _Handler(BaseHTTPRequestHandler):
                 stats = _library.stats() if _library is not None else {}
                 node_count = len(_map_runtime.snapshot()["nodes"]) if _map_runtime else 0
                 map_revision = _map_runtime.revision if _map_runtime else 0
+            engine_ready = _rp13_engine is not None and _resource_engine is not None and _map_runtime is not None
             self._send(200, _json_bytes({
-                "service": "lweb-resource-node", "api": 1, "status": "ready",
-                "storage": stats, "rp13_engine": "ready",
+                "service": "lweb-resource-node", "api": 1,
+                "status": "engine_ready" if engine_ready else "unavailable",
+                "storage": stats,
+                "rp13_engine": "ready" if _rp13_engine is not None else "unavailable",
+                "resource_engine": "ready" if _resource_engine is not None else "unavailable",
+                "map_runtime": "ready" if _map_runtime is not None else "unavailable",
                 "map_revision": map_revision, "node_count": node_count,
-                "local_node_id": _local_node_id, "ble_transport": "native-gatt-adapter",
+                "local_node_id": _local_node_id,
+                "ble_transport": "not_reported_by_android_service",
+                "transport_status": "unknown",
                 "rp13_wire_changed": False,
             }))
             return
