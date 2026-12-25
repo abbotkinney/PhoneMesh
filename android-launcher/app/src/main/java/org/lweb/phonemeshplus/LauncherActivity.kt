@@ -162,7 +162,7 @@ class LauncherActivity : Activity() {
         val peers = countRows(db, "peers")
         val queued = countRows(db, "frame_queue")
         val ledger = countRows(db, "hop_ledger")
-        statsText.text = "Pinned peers: $peers\nQueued frames: $queued\nHop-ledger entries: $ledger\nStorage: app-private SQLite"
+        statsText.text = "Stored peer-key records (not used for admission): $peers\nQueued frames (not transmitted): $queued\nHop-ledger entries (not forwarding): $ledger\nStorage: app-private SQLite"
         adapterText.text = listOf(
             "Pinned RP13 codec/engine and resource/map runtime are packaged. Incoming HELLO is discovery-only and is not admitted as a peer or topology node until authenticated.",
             "BLE GATT: discovery and unauthenticated HELLO observation only. State-changing frames and application messages are rejected until signed peer authentication is connected.",
