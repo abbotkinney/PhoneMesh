@@ -104,22 +104,28 @@ class BleRp13Transport(private val context: Context) {
                 if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH, 0, null)
                 return
             }
-            if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             // No authenticated BLE peer-proof exchange is implemented yet.
-            // Never turn a HELLO's claimed node ID into a trusted transport identity,
-            // and never admit application/MNP traffic from an unverified GATT link.
+            // Reject at the GATT boundary instead of acknowledging traffic that
+            // the application will silently discard.
             if (characteristic.uuid == APP_UUID) {
                 unauthenticatedDrops.incrementAndGet()
-                android.util.Log.w("LWebBLE", "Dropped application fragment: peer authentication is unavailable")
+                if (responseNeeded) server?.sendResponse(
+                    device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null
+                )
+                android.util.Log.w("LWebBLE", "Rejected application fragment: peer authentication is unavailable")
                 return
             }
             val frame = value.copyOf()
             val opcode = frame[0].toInt() and 0x3f
             if (opcode != 0x01 || frame.size != 13) {
                 unauthenticatedDrops.incrementAndGet()
-                android.util.Log.w("LWebBLE", "Dropped non-HELLO frame from unauthenticated GATT peer")
+                if (responseNeeded) server?.sendResponse(
+                    device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null
+                )
+                android.util.Log.w("LWebBLE", "Rejected non-HELLO frame from unauthenticated GATT peer")
                 return
             }
+            if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             // A 13-byte HELLO may be observed by RP13, but its node ID is
             // explicitly not bound to this BLE connection or used for routing.
             ingressExecutor.execute { postReceivedFrame(frame, null) }
