@@ -364,28 +364,40 @@ class _Handler(BaseHTTPRequestHandler):
     do_DELETE = do_POST
 
 
-def start_server(root: str, bind_host: str, port: int = 8765) -> str:
-    """Serve read-only APIs on Tailscale and local frame ingress on loopback."""
+def start_server(root: str, bind_host: str | None = None, port: int = 8765) -> str:
+    """Start the phone-local node unconditionally; expose read-only APIs on Tailscale when available."""
     global _servers
-    try:
-        address = ipaddress.ip_address(bind_host)
-    except ValueError as exc:
-        raise ValueError("host must be a Tailscale IPv4 address") from exc
-    if address.version != 4 or address not in ipaddress.ip_network("100.64.0.0/10"):
-        raise ValueError("host must be inside the Tailscale IPv4 range 100.64.0.0/10")
+    tailnet_host = None
+    if bind_host:
+        try:
+            address = ipaddress.ip_address(bind_host)
+            if address.version == 4 and address in ipaddress.ip_network("100.64.0.0/10"):
+                tailnet_host = str(address)
+        except ValueError:
+            # Tailscale is optional. A missing or invalid address must not stop
+            # the phone's local RP13/resource node from starting.
+            tailnet_host = None
     with _lock:
         if _servers:
             return "already-running"
         _open_engine(root)
-        tailnet_server = ThreadingHTTPServer((bind_host, int(port)), _Handler)
-        loopback_server = ThreadingHTTPServer(("127.0.0.1", int(port)), _Handler)
-        for server in (tailnet_server, loopback_server):
+        servers = [ThreadingHTTPServer(("127.0.0.1", int(port)), _Handler)]
+        if tailnet_host:
+            try:
+                servers.insert(0, ThreadingHTTPServer((tailnet_host, int(port)), _Handler))
+            except OSError:
+                # The local node remains useful over BLE/USB/Wi-Fi Aware.
+                pass
+        for server in servers:
             server.daemon_threads = True
             threading.Thread(
                 target=server.serve_forever, name="lweb-http", daemon=True
             ).start()
-        _servers = [tailnet_server, loopback_server]
-        return "listening:%s:%s+loopback" % tailnet_server.server_address
+        _servers = servers
+        endpoints = ["127.0.0.1:%s" % int(port)]
+        if tailnet_host and len(servers) > 1:
+            endpoints.insert(0, "%s:%s" % (tailnet_host, int(port)))
+        return "listening:" + "+".join(endpoints)
 
 
 def stop_server() -> None:
