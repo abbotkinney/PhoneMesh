@@ -72,8 +72,8 @@ def _open_engine(root: str):
     global _library, _resource_engine, _rp13_engine, _map_runtime, _local_node_id, _fax_collector, _fax_bridge, _host_started_at
     _library = LWebResourceLibrary(Path(root) / "resource-library")
     _resource_engine = LWebResourceEngine(library=_library)
-    # Development namespace only. Production must install the real verifier.
-    # Fail closed: no development unsigned publisher admission in the Android host.
+    # Fail closed until the production publisher-key verifier is provisioned.
+    # This namespace cannot publish or resolve signed resources without that verifier.
     _resource_engine.register_namespace("venice", allow_unsigned=False)
     _rp13_engine = UnifiedRP13Engine(_build_anchor_bytes())
     _map_runtime = LWebMapRuntime(_rp13_engine, _resource_engine)
@@ -175,7 +175,11 @@ class _Handler(BaseHTTPRequestHandler):
                 "map_revision": map_revision, "node_count": node_count,
                 "local_node_id": _local_node_id,
                 "ble_transport": "not_reported_by_android_service",
-                "transport_status": "unknown",
+                "transport_status": "reported_by_native_loopback_status_endpoint",
+                "ble_peer_authentication": "not_implemented",
+                "resource_publisher_verification": "disabled_no_verifier_configured",
+                "resource_slot_bindings": "not_configured",
+                "mnp_forwarding": "disabled_without_authenticated_peer_identity",
                 "rp13_wire_changed": False,
             }))
             return
