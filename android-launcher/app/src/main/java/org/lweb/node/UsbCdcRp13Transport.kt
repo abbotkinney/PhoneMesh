@@ -29,6 +29,8 @@ class UsbCdcRp13Transport(
     private var dataInterface: UsbInterface? = null
     private val running = AtomicBoolean(false)
 
+    fun isRunning(): Boolean = running.get()
+
     fun start() {
         if (running.get()) return
         val device = manager.deviceList.values.firstOrNull { it.deviceName == deviceName }
