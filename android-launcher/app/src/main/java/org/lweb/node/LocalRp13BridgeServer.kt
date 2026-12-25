@@ -86,6 +86,8 @@ class LocalRp13BridgeServer(
                 if (origin != null && !cors) { respond(socket, 403, JSONObject().put("error", "origin_not_allowed")); return }
                 if (method == "GET" && path == "/v1/status") {
                     val status = JSONObject()
+                        .put("bridge_running", running)
+                        .put("bridge_port", port)
                         .put("ble", transport?.statusJson() ?: JSONObject().put("running", false).put("unavailable_reason", "ble_unavailable"))
                         .put("wifi_aware", wifiAwareStatus?.invoke() ?: JSONObject().put("running", false).put("unavailable_reason", "wifi_aware_unavailable"))
                         .put("usb_cdc", usbStatus?.invoke() ?: JSONObject().put("running", false).put("unavailable_reason", "usb_cdc_unavailable"))
