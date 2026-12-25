@@ -114,12 +114,12 @@ class LWebNodeActivity : Activity() {
             setOnClickListener { connectUsbBoard() }
         })
         content.addView(Button(this).apply {
-            text = "Start LWeb Node + BLE"
+            text = "Start LWeb Node + BLE + Wi-Fi Aware"
             setOnClickListener { requestBlePermissionsAndStart() }
         })
 
         content.addView(TextView(this).apply {
-            text = "Nearby phones exchange canonical 13-byte RP13 HELLO frames and bounded LWeb application messages over BLE. Opus voice uses this channel. OSCAR and Sigil message types are transport-ready, but their application state machines are not wired into this screen yet. The map is served privately over Tailscale. BLE uses documented Android APIs and does not impersonate Apple or Google beacon services."
+            text = "Nearby phones exchange canonical 13-byte RP13 HELLO frames over BLE and Wi-Fi Aware when supported by the device. BLE carries bounded LWeb application messages and Opus voice. Wi-Fi Aware currently provides discovery and RP13 frame messaging only; it does not yet carry the voice application channel. OSCAR and Sigil application state machines are not wired into this screen yet. The map is served privately over Tailscale."
             textSize = 13f
             setPadding(0, 18, 0, 0)
         })
@@ -183,7 +183,10 @@ class LWebNodeActivity : Activity() {
                 Manifest.permission.BLUETOOTH_ADVERTISE,
                 Manifest.permission.BLUETOOTH_CONNECT
             ).also {
-                if (Build.VERSION.SDK_INT >= 33) it.add(Manifest.permission.POST_NOTIFICATIONS)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    it.add(Manifest.permission.POST_NOTIFICATIONS)
+                    it.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                }
             }
         } else {
             mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -227,7 +230,7 @@ class LWebNodeActivity : Activity() {
         val serviceIntent = Intent(this, LWebHostService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
         else startService(serviceIntent)
-        status.text = "Starting LWeb node at " + address + ":" + LWebHostService.PORT + " with BLE discovery."
+        status.text = "Starting LWeb node at " + address + ":" + LWebHostService.PORT + " with BLE and Wi-Fi Aware discovery (if supported)."
     }
 
     private fun connectUsbBoard() {
