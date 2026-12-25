@@ -125,6 +125,35 @@ class WifiAwareRp13Transport(
         onFrame(message.copyOf())
     }
 
+    /** Send one canonical RP13 frame to every currently discovered Aware peer. */
+    @SuppressLint("MissingPermission")
+    fun sendFrame(frame: ByteArray): Int {
+        require(frame.size == MAX_FRAME) { "Wi-Fi Aware accepts exactly 13-byte RP13 frames" }
+        check(running.get()) { "Wi-Fi Aware transport is not running" }
+        val session = publish ?: subscribe
+            ?: throw IllegalStateException("Wi-Fi Aware discovery session is not ready")
+        val targets = peers.values.distinctBy { it.hashCode() }
+        if (targets.isEmpty()) throw IllegalStateException("no Wi-Fi Aware peers discovered")
+        var sent = 0
+        targets.forEachIndexed { index, peer ->
+            session.sendMessage(peer, (System.nanoTime().toInt() + index) and 0x7fffffff, frame.copyOf())
+            sent++
+        }
+        return sent
+    }
+
+    fun statusJson(): org.json.JSONObject =
+        org.json.JSONObject()
+            .put("service", "lweb-wifi-aware")
+            .put("running", running.get())
+            .put("attached", attachedSession != null)
+            .put("publish_ready", publish != null)
+            .put("subscribe_ready", subscribe != null)
+            .put("discovered_peers", peers.size)
+            .put("authenticated_peers", 0)
+            .put("authentication_ready", false)
+
+
     private fun fetchLocalHello(): ByteArray? {
         var connection: HttpURLConnection? = null
         return try {
