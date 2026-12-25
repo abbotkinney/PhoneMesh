@@ -81,7 +81,9 @@ class LWebHostService : Service() {
                             ?: throw IllegalStateException("wifi_aware_unavailable")
                     },
                     wifiAwareStatus = { wifiAwareTransport?.statusJson()
-                        ?: org.json.JSONObject().put("running", false).put("unavailable_reason", "wifi_aware_unavailable") }
+                        ?: org.json.JSONObject().put("running", false).put("unavailable_reason", "wifi_aware_unavailable") },
+                    usbStatus = { usbTransport?.statusJson()
+                        ?: org.json.JSONObject().put("running", false).put("unavailable_reason", "usb_cdc_unavailable") }
                 )
                 bridge.start()
                 localBridge = bridge
