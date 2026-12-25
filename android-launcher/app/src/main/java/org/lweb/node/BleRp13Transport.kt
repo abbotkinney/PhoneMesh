@@ -74,7 +74,7 @@ class BleRp13Transport(private val context: Context) {
     private val ingressExecutor = Executors.newSingleThreadExecutor()
     private var presenceTask: ScheduledFuture<*>? = null
     @Volatile private var running = false
-    @Volatile var onMnpFrameReceived: ((ByteArray, Int?) -> Unit)? = null
+    @Volatile var onMnpFrameReceived: ((ByteArray, Int?) -> Boolean)? = null
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartFailure(errorCode: Int) {
