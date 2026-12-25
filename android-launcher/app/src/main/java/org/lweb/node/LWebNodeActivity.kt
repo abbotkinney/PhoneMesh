@@ -145,9 +145,9 @@ class LWebNodeActivity : Activity() {
             text = "Play saved local recording"
             setOnClickListener {
                 val savedHash = voicePrefs.getString(LAST_LOCAL_VOICE_HASH, null)
-                val bytes = savedHash?.let {
-                    opusStore.loadVerifiedOgg(it, System.currentTimeMillis() / 1000L)
-                } ?: pendingVoiceBytes
+                val bytes = if (savedHash != null) {
+                    opusStore.loadVerifiedOgg(savedHash, System.currentTimeMillis() / 1000L)
+                } else pendingVoiceBytes
                 if (bytes != null && opusAudio.playOggBytes(bytes)) voiceStatus.text = "Playing saved local recording."
                 else voiceStatus.text = "No unexpired verified local recording is ready."
             }
