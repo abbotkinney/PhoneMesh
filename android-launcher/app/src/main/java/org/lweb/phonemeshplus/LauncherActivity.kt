@@ -164,12 +164,15 @@ class LauncherActivity : Activity() {
         val ledger = countRows(db, "hop_ledger")
         statsText.text = "Pinned peers: $peers\nQueued frames: $queued\nHop-ledger entries: $ledger\nStorage: app-private SQLite"
         adapterText.text = listOf(
-            "RP13 runtime: integrated from pinned RP13 source; start LWeb Node to activate the engine and BLE host.",
-            "BLE GATT: available in integrated RP13 host; requires Bluetooth permission and nearby peer.",
-            "Wi-Fi Aware: INACTIVE — physical adapter pending.",
-            "Live TUN forwarding: INACTIVE — tunnel lifecycle is not wired.",
-            "Audio / voicemail: INACTIVE — audio adapter is not wired.",
-            "Topology: canonical RP13 map runtime integrated; live observations appear after peer admission."
+            "RP13 engine + LWeb resource/map runtime: integrated from the pinned RP13 source.",
+            "BLE GATT: connected to RP13 frame ingress and the bounded application-message channel; requires nearby peers and Bluetooth permission.",
+            "MNP: one-byte bridge and persistent hop ledger connected for local BLE piconet flooding; resource-bearing relays fail closed without an authoritative CID.",
+            "USB CDC: SLIP-framed 13-byte RP13 serial transport connected; board firmware must speak the repository's SLIP serial contract.",
+            "Opus voice: recording, CID storage, chunked BLE send/receive, and playback are connected; microphone permission is requested only when recording.",
+            "Topology: RP13 map runtime is connected; Android MNP forwarding currently uses directly connected BLE neighbors, not full topology-selected routes.",
+            "Wi-Fi Aware: not yet connected.",
+            "VPN/TUN forwarding: not yet connected.",
+            "RP13E production authentication: not yet connected; the imported Android host still uses its development unsigned namespace."
         ).joinToString("\n\n")
     }
 
