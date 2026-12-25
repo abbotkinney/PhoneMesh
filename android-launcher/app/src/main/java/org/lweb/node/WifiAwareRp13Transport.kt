@@ -133,8 +133,9 @@ class WifiAwareRp13Transport(
             "Wi-Fi Aware sends HELLO discovery only until peer authentication is implemented"
         }
         check(running.get()) { "Wi-Fi Aware transport is not running" }
-        val session = publish ?: subscribe
-            ?: throw IllegalStateException("Wi-Fi Aware discovery session is not ready")
+        // PeerHandle values are learned by the subscribe session; send on that same session.
+        val session = subscribe
+            ?: throw IllegalStateException("Wi-Fi Aware subscribe session is not ready")
         val targets = peers.values.distinctBy { it.hashCode() }
         if (targets.isEmpty()) throw IllegalStateException("no Wi-Fi Aware peers discovered")
         var sent = 0
