@@ -221,16 +221,14 @@ class LWebNodeActivity : Activity() {
     }
 
     private fun startLWebHost() {
-        val address = TailnetAddress.find()
-        if (address == null) {
-            status.text = "Cannot start: Tailscale IPv4 address not found."
-            return
-        }
-        ownTailnetAddress = address
+        ownTailnetAddress = TailnetAddress.find()
         val serviceIntent = Intent(this, LWebHostService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
         else startService(serviceIntent)
-        status.text = "Starting LWeb node at " + address + ":" + LWebHostService.PORT + " with BLE and Wi-Fi Aware discovery (if supported)."
+        status.text = ownTailnetAddress?.let {
+            "Starting this phone's LWeb node. Local RP13/resource services start independently; Tailscale access is available at " +
+                it + ":" + LWebHostService.PORT + " when connected."
+        } ?: "Starting this phone's LWeb node locally. Tailscale is optional; BLE, USB and supported Wi-Fi Aware transports can run without it."
     }
 
     private fun connectUsbBoard() {
