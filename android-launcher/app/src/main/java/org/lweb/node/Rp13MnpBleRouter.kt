@@ -51,7 +51,11 @@ class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Tra
         val result = ingress.receive(frame, "ble-gatt", source)
         android.util.Log.i("LWebMNP", "MNP " + result.status + "; relays=" + result.queuedTargets)
         drainForwardQueue()
-        return result.status != Rp13HopEngine.Status.ADMISSION_REJECTED
+        return result.status !in setOf(
+            Rp13HopEngine.Status.ADMISSION_REJECTED,
+            Rp13HopEngine.Status.RESOURCE_NOT_READY,
+            Rp13HopEngine.Status.POLICY_BLOCKED
+        )
     }
 
     private fun admitWithAuthoritativeEngine(frame: ByteArray, peerId: String): Rp13FrameAdmission {
