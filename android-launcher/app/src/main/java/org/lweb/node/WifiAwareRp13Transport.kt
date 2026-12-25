@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.wifi.aware.AttachCallback
-import android.net.wifi.aware.DiscoverySession
 import android.net.wifi.aware.DiscoverySessionCallback
 import android.net.wifi.aware.PublishConfig
 import android.net.wifi.aware.PublishDiscoverySession
@@ -39,14 +38,14 @@ class WifiAwareRp13Transport(
 
     private val running = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
-    private var manager: WifiAwareManager? = null
+    private var attachedSession: android.net.wifi.aware.WifiAwareSession? = null
     private var publish: PublishDiscoverySession? = null
     private var subscribe: SubscribeDiscoverySession? = null
     private val peers = java.util.concurrent.ConcurrentHashMap<Int, android.net.wifi.aware.PeerHandle>()
 
     fun hasPermissions(): Boolean {
-        val required = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        if (Build.VERSION.SDK_INT >= 33) required.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        val required = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+            else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         return required.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
@@ -57,10 +56,10 @@ class WifiAwareRp13Transport(
         if (!hasPermissions()) return false
         val aware = context.getSystemService(Context.WIFI_AWARE_SERVICE) as? WifiAwareManager ?: return false
         if (!aware.isAvailable || !running.compareAndSet(false, true)) return false
-        manager = aware
         aware.attach(object : AttachCallback() {
             override fun onAttached(session: android.net.wifi.aware.WifiAwareSession) {
                 if (!running.get()) { session.close(); return }
+                attachedSession = session
                 try {
                     session.publish(PublishConfig.Builder().setServiceName(SERVICE_NAME).build(),
                         publishCallback, handler)
@@ -143,7 +142,7 @@ class WifiAwareRp13Transport(
         publish = null
         subscribe = null
         peers.clear()
-        try { manager?.detach() } catch (_: Exception) { }
-        manager = null
+        try { attachedSession?.close() } catch (_: Exception) { }
+        attachedSession = null
     }
 }
