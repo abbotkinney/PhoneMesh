@@ -95,6 +95,7 @@ class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Tra
         }
     }
 
+    @Synchronized
     private fun drainForwardQueue() {
         if (closed) return
         store.nextQueued("ble-gatt", 64).forEach { queued ->
@@ -105,11 +106,7 @@ class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Tra
                 // receiver sends that response only after local RP13 admission.
                 ble.sendFrameToNode(nodeId, queued.frame) { remoteAdmissionConfirmed ->
                     try {
-                        if (remoteAdmissionConfirmed && !closed) {
-                            store.removeQueued(queued.id)
-                        } else if (!closed) {
-                            store.incrementAttempt(queued.id)
-                        }
+                        completeQueueAttempt(queued.id, remoteAdmissionConfirmed)
                     } catch (error: Exception) {
                         android.util.Log.w("LWebMNP", "Could not update forwarding queue state", error)
                     } finally {
@@ -124,6 +121,14 @@ class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Tra
         }
     }
 
+    @Synchronized
+    private fun completeQueueAttempt(id: Long, remoteAdmissionConfirmed: Boolean) {
+        if (closed) return
+        if (remoteAdmissionConfirmed) store.removeQueued(id)
+        else store.incrementAttempt(id)
+    }
+
+    @Synchronized
     fun close() {
         closed = true
         retryWorker.shutdownNow()
