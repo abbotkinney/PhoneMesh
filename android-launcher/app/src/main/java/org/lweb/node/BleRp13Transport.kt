@@ -234,7 +234,7 @@ class BleRp13Transport(private val context: Context) {
         }
     }
 
-    /** Queue an unchanged 13-byte RP13 frame for every connected BLE peer. */
+    /** Queue a HELLO discovery frame for every connected BLE peer; all other opcodes fail closed. */
     fun sendFrame(frame: ByteArray): Int {
         if (!running) throw IllegalStateException("BLE transport is not running")
         if (frame.size != 13 || (frame[0].toInt() and 0x3f) != 0x01) {
@@ -252,11 +252,11 @@ class BleRp13Transport(private val context: Context) {
         return targets.size
     }
 
-    /** Current directly connected LWeb node IDs learned from canonical HELLO frames. */
+    /** No authenticated LWeb node IDs are available; HELLO claims are not bound to BLE peers. */
     fun connectedNodeIds(): List<Int> =
         clients.keys.mapNotNull { peerNodeIds[it] }.distinct().sorted()
 
-    /** Queue an RP13 or RP13+MNP frame to one already connected node. */
+    /** Legacy per-node API; currently restricted to HELLO until peer authentication exists. */
     fun sendFrameToNode(nodeId: Int, frame: ByteArray): Boolean {
         if (!running) throw IllegalStateException("BLE transport is not running")
         if (frame.size != 13 || (frame[0].toInt() and 0x3f) != 0x01) {
