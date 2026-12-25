@@ -16,11 +16,17 @@ function render(data){
  $("nodes").innerHTML=nodes.length?nodes.map(n=>"<li><b>"+esc(n.label)+"</b><div class='small'>"+esc(n.id)+" · "+esc(n.evidence)+" · "+esc(n.availability||"local")+"</div><div class='small'>"+(n.lat==null?"No GPS keyframe":Number(n.lat).toFixed(5)+", "+Number(n.lon).toFixed(5))+" · authorization: "+esc(n.authorization||"not-authorized")+"</div></li>").join(""):"<li class='muted'>No admitted RP13 nodes yet. The native transport adapter must submit received 13-byte frames to the local frame-ingress endpoint.</li>";
  const svg=$("plot"),w=900,h=520,p=48;let out="<defs><marker id='arrow' markerWidth='8' markerHeight='8' refX='7' refY='3' orient='auto'><path d='M0,0 L0,6 L7,3 z' fill='#78a9c5'/></marker></defs><rect x='0' y='0' width='900' height='520' fill='#14212a'/>";
  for(let i=0;i<=8;i++){let x=p+i*(w-2*p)/8;out+="<line x1='"+x+"' y1='"+p+"' x2='"+x+"' y2='"+(h-p)+"' stroke='#2d424e'/>";let y=p+i*(h-2*p)/8;out+="<line x1='"+p+"' y1='"+y+"' x2='"+(w-p)+"' y2='"+y+"' stroke='#2d424e'/>";}
- const positions=new Map();
+ const positions=new Map(),unlocated=nodes.filter(n=>!Number.isFinite(n.lat)||!Number.isFinite(n.lon));
  if(gps.length){
   let minLat=Math.min(...gps.map(n=>n.lat)),maxLat=Math.max(...gps.map(n=>n.lat)),minLon=Math.min(...gps.map(n=>n.lon)),maxLon=Math.max(...gps.map(n=>n.lon));
   if(minLat===maxLat){minLat-=.001;maxLat+=.001}if(minLon===maxLon){minLon-=.001;maxLon+=.001}
-  for(const n of gps)positions.set(n.id,{x:p+(n.lon-minLon)/(maxLon-minLon)*(w-2*p),y:h-p-(n.lat-minLat)/(maxLat-minLat)*(h-2*p)});
+  const geoWidth=unlocated.length?570:(w-2*p);
+  for(const n of gps)positions.set(n.id,{x:p+(n.lon-minLon)/(maxLon-minLon)*geoWidth,y:h-p-(n.lat-minLat)/(maxLat-minLat)*(h-2*p)});
+  if(unlocated.length){
+   const cols=Math.max(1,Math.ceil(Math.sqrt(unlocated.length))),rows=Math.max(1,Math.ceil(unlocated.length/cols));
+   unlocated.forEach((n,i)=>{const x=690+(i%cols)*150/Math.max(1,cols-1),y=90+Math.floor(i/cols)*330/Math.max(1,rows-1);positions.set(n.id,{x,y});});
+   out+="<text x='765' y='45' text-anchor='middle' fill='#9eafb9' font-size='11'>UNLOCATED</text>";
+  }
  }else if(nodes.length){
   const cols=Math.max(1,Math.ceil(Math.sqrt(nodes.length))),rows=Math.max(1,Math.ceil(nodes.length/cols));
   for(let i=0;i<nodes.length;i++){const n=nodes[i],x=cols===1?w/2:p+(i%cols)*(w-2*p)/(cols-1),y=rows===1?h/2:p+Math.floor(i/cols)*(h-2*p)/(rows-1);positions.set(n.id,{x,y});}
