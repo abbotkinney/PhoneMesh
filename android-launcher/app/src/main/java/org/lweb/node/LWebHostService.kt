@@ -38,14 +38,10 @@ class LWebHostService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, notification("Starting private LWeb node…"))
         val address = TailnetAddress.find()
-        if (address == null) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
             val result = Python.getInstance().getModule("lweb_android_host").callAttr(
-                "start_server", filesDir.absolutePath, address, PORT
+                "start_server", filesDir.absolutePath, address ?: "", PORT
             ).toString()
             intent?.getStringExtra(EXTRA_USB_DEVICE_NAME)?.let { deviceName ->
                 try {
