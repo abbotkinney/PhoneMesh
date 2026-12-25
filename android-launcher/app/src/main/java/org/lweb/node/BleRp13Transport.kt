@@ -25,6 +25,7 @@ import android.os.ParcelUuid
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import org.lweb.phonemeshplus.audio.CidResourceStore
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -480,7 +481,15 @@ class BleRp13Transport(private val context: Context) {
             if (sourceNodeId != null) connection.setRequestProperty("X-LWeb-Transport-Peer", sourceNodeId.toString())
             connection.setFixedLengthStreamingMode(frame.size)
             connection.outputStream.use { it.write(frame) }
-            connection.inputStream.close()
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code in 200..299) {
+                val cid = CidResourceStore.persistVerifiedResponse(context, response)
+                if (cid != null) android.util.Log.i("LWebResource", "Stored verified BLE resource CID " + cid)
+            } else {
+                android.util.Log.w("LWebBLE", "RP13 frame rejected by local host: HTTP " + code)
+            }
         } catch (error: Exception) {
             android.util.Log.w("LWebBLE", "Could not submit received RP13 frame", error)
         } finally {
