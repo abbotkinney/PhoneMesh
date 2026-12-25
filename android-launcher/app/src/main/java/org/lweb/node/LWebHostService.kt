@@ -114,19 +114,21 @@ class LWebHostService : Service() {
     }
 
     override fun onDestroy() {
-        try { localBridge?.stop() } catch (_: Exception) { }
+        try { localBridge?.stop() } catch (error: Exception) { android.util.Log.w("LWebService", "Failed to stop local bridge", error) }
         localBridge = null
-        try { usbTransport?.stop() } catch (_: Exception) { }
+        try { usbTransport?.stop() } catch (error: Exception) { android.util.Log.w("LWebService", "Failed to stop USB transport", error) }
         usbTransport = null
-        try { wifiAwareTransport?.stop() } catch (_: Exception) { }
+        try { wifiAwareTransport?.stop() } catch (error: Exception) { android.util.Log.w("LWebService", "Failed to stop Wi-Fi Aware transport", error) }
         wifiAwareTransport = null
-        try { bleTransport?.stop() } catch (_: Exception) { }
+        try { bleTransport?.stop() } catch (error: Exception) { android.util.Log.w("LWebService", "Failed to stop BLE transport", error) }
         bleTransport = null
         try {
             if (Python.isStarted()) {
                 Python.getInstance().getModule("lweb_android_host").callAttr("stop_server")
             }
-        } catch (_: Exception) { }
+        } catch (error: Exception) {
+            android.util.Log.w("LWebService", "Failed to stop Python host", error)
+        }
         super.onDestroy()
     }
 
