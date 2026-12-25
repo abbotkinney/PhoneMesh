@@ -1,9 +1,12 @@
 package org.lweb.phonemeshplus.adapters
 
-import android.test.mock.MockContext
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.junit.runner.RunWith
 import org.junit.Assert.*
 import org.junit.Test
 
+@RunWith(RobolectricTestRunner::class)
 class Rp13MnpContractTest {
     private fun runtime(
         onCore: (ByteArray) -> Unit = {},
@@ -65,7 +68,7 @@ class Rp13MnpContractTest {
     }
 
     @Test fun resourceBlobIsRejectedByDefaultWithoutVerifier() {
-        val engine = Rp13HopEngine(MeshSqliteStore(MockContext()))
+        val engine = Rp13HopEngine(MeshSqliteStore(RuntimeEnvironment.getApplication()))
         val core = ByteArray(13) { (it + 1).toByte() }
         val packet = Rp13MnpContract.attachMnpBridge(core, Rp13MnpContract.MnpBridge(
             4, false, true, Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
