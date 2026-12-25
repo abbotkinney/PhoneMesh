@@ -20,6 +20,19 @@ jobs:
           ref: 72c6b1bc55d775e596c84aec1f8bb20b1f088869
           path: RP13
 
+      - name: Check Python host and pinned RP13 syntax
+        run: |
+          python -m py_compile \
+            android-launcher/app/src/main/python/lweb_android_host.py \
+            RP13/gen_anchors.py \
+            RP13/lweb_resource_engine.py \
+            RP13/lweb_resource_library.py \
+            RP13/lweb_map_ui.py \
+            RP13/lweb_map_runtime.py \
+            RP13/rp13_engine.py \
+            RP13/stateless_fax_bridge.py \
+            RP13/rp13_codec.py
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
