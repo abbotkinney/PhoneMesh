@@ -95,24 +95,6 @@ class OpusResourceStore(context: Context) :
     fun hasValidResource(sha256Hex: String, nowUnix: Long): Boolean =
         loadVerifiedOgg(sha256Hex, nowUnix) != null
 
-    /**
-     * Adapts the hop engine's 13-byte-core callback without guessing RP13 field offsets.
-     * The supplied resolver must extract the resource digest according to the RP13
-     * resource contract; null or malformed resolutions fail closed.
-     */
-    fun resourceReadyCallback(
-        resolveSha256ForRp13Core: (ByteArray) -> String?,
-        nowUnix: () -> Long
-    ): (ByteArray) -> Boolean = { core ->
-        if (core.size != 13) false
-        else {
-            val digest = runCatching { resolveSha256ForRp13Core(core.copyOf()) }.getOrNull()
-            digest?.let { hash ->
-                runCatching { hasValidResource(hash, nowUnix()) }.getOrDefault(false)
-            } ?: false
-        }
-    }
-
     @Synchronized
     fun purgeExpired(nowUnix: Long): Int {
         if (nowUnix < 0) return 0
