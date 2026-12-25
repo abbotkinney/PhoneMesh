@@ -132,7 +132,7 @@ class Rp13MnpContractTest {
                 return Rp13HopEngine.Result(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, "test", 1, 0)
             }
         }
-        val ingress = Rp13TransportIngress(runtime(), receiver) { _, _, _ ->
+        val ingress = Rp13TransportIngress(runtime({ Rp13FrameAdmission(true, expectedCid) }), receiver) { _, _, _ ->
             Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
         }
         val core = ByteArray(13) { (it + 1).toByte() }
