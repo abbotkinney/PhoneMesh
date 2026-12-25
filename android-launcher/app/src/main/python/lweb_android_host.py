@@ -309,7 +309,19 @@ class _Handler(BaseHTTPRequestHandler):
                 "reason": "fax_capability_requires_authenticated_peer",
             }))
             return
-        # A caller-supplied transport ID is attribution only, never identity.
+        # HELLO carries a claimed node ID but no proof of key possession.
+        # Acknowledge discovery transport receipt without admitting the claim
+        # into the engine or topology map as a peer identity.
+        self._send(200, _json_bytes({
+            "accepted": True,
+            "discovery_only": True,
+            "authenticated": False,
+            "topology_recorded": False,
+            "reason": "peer_authentication_unavailable",
+        }))
+        return
+        # The authenticated admission path is intentionally unreachable until
+        # a signed peer-proof exchange is wired into each native transport.
         peer_context = None
         with _lock:
             if _map_runtime is None:
