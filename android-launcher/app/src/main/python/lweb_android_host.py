@@ -396,6 +396,10 @@ class _Handler(BaseHTTPRequestHandler):
             "reason": engine_result.reason,
             "map_revision": _map_runtime.revision,
             "observation_id": result.observation_id,
+            # Only expose a CID after the completed FAX transfer has been
+            # reconstructed and published by the authoritative resource engine.
+            # Other RP13 events have no resolved resource CID at this ingress.
+            "expected_resource_cid": fax_result["cid"] if fax_result is not None else None,
             "peer_context_is_authentication": False,
         }
         if fax_result is not None:
