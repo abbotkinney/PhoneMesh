@@ -9,6 +9,11 @@ on:
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
+    env:
+      PHONE_MESH_KEYSTORE_BASE64: ${{ secrets.PHONE_MESH_KEYSTORE_BASE64 }}
+      PHONE_MESH_KEYSTORE_PASSWORD: ${{ secrets.PHONE_MESH_KEYSTORE_PASSWORD }}
+      PHONE_MESH_KEY_ALIAS: ${{ secrets.PHONE_MESH_KEY_ALIAS }}
+      PHONE_MESH_KEY_PASSWORD: ${{ secrets.PHONE_MESH_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,13 +29,23 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Run unit tests and build debug APK
+      - name: Run unit tests
         working-directory: android-launcher
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        run: gradle --no-daemon testDebugUnitTest
 
-      - name: Upload PhoneMesh+ Debug APK Artifact
+      - name: Build persistently signed release APK
+        if: ${{ env.PHONE_MESH_KEYSTORE_BASE64 != '' && env.PHONE_MESH_KEYSTORE_PASSWORD != '' && env.PHONE_MESH_KEY_ALIAS != '' && env.PHONE_MESH_KEY_PASSWORD != '' }}
+        working-directory: android-launcher
+        run: gradle --no-daemon assembleRelease
+
+      - name: Upload PhoneMesh+ signed release APK
+        if: ${{ env.PHONE_MESH_KEYSTORE_BASE64 != '' && env.PHONE_MESH_KEYSTORE_PASSWORD != '' && env.PHONE_MESH_KEY_ALIAS != '' && env.PHONE_MESH_KEY_PASSWORD != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: PhoneMeshPlus-debug-apk
-          path: android-launcher/app/build/outputs/apk/debug/app-debug.apk
+          name: PhoneMeshPlus-release-apk
+          path: android-launcher/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Explain missing signing secrets
+        if: ${{ env.PHONE_MESH_KEYSTORE_BASE64 == '' || env.PHONE_MESH_KEYSTORE_PASSWORD == '' || env.PHONE_MESH_KEY_ALIAS == '' || env.PHONE_MESH_KEY_PASSWORD == '' }}
+        run: echo "Unit tests ran, but no APK was published. Add all four PHONE_MESH_* repository Actions secrets to enable the persistent-signed release build."
