@@ -89,6 +89,7 @@ class MeshSqliteStoreTest {
 
         assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now))
         assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS - 1))
-        assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS))
+        assertFalse(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS))
+        assertTrue(store.verifyAndConsumeNonce(peerId, nonce, bytes, proof, now + MeshSqliteStore.REPLAY_WINDOW_MS + 1))
     }
 }
