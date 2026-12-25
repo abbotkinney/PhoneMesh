@@ -104,7 +104,9 @@ class OpusResourceStore(context: Context) :
         if (core.size != 13) false
         else {
             val digest = runCatching { resolveSha256ForRp13Core(core.copyOf()) }.getOrNull()
-            digest?.let { hasValidResource(it, nowUnix()) } ?: false
+            digest?.let { hash ->
+                runCatching { hasValidResource(hash, nowUnix()) }.getOrDefault(false)
+            } ?: false
         }
     }
 
