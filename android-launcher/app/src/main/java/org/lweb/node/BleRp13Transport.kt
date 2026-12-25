@@ -237,7 +237,9 @@ class BleRp13Transport(private val context: Context) {
     /** Queue an unchanged 13-byte RP13 frame for every connected BLE peer. */
     fun sendFrame(frame: ByteArray): Int {
         if (!running) throw IllegalStateException("BLE transport is not running")
-        if (frame.size !in 13..14) throw IllegalArgumentException("RP13 transport frame must be 13 or 14 bytes")
+        if (frame.size != 13 || (frame[0].toInt() and 0x3f) != 0x01) {
+            throw IllegalArgumentException("Unauthenticated BLE transport sends HELLO discovery frames only")
+        }
         val targets = clients.entries.toList()
         if (targets.isEmpty()) throw IllegalStateException("no BLE peers connected")
         val queues = targets.map { entry ->
@@ -257,7 +259,9 @@ class BleRp13Transport(private val context: Context) {
     /** Queue an RP13 or RP13+MNP frame to one already connected node. */
     fun sendFrameToNode(nodeId: Int, frame: ByteArray): Boolean {
         if (!running) throw IllegalStateException("BLE transport is not running")
-        if (frame.size !in 13..14) throw IllegalArgumentException("RP13 transport frame must be 13 or 14 bytes")
+        if (frame.size != 13 || (frame[0].toInt() and 0x3f) != 0x01) {
+            throw IllegalArgumentException("Unauthenticated BLE transport sends HELLO discovery frames only")
+        }
         val address = peerNodeIds.entries.firstOrNull { it.value == nodeId }?.key
             ?: throw IllegalStateException("BLE peer " + nodeId + " is not connected")
         val queue = outbound.computeIfAbsent(address) { ConcurrentLinkedQueue() }
