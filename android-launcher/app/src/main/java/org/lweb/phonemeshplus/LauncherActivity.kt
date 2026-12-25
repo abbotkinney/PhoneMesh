@@ -96,6 +96,9 @@ class LauncherActivity : Activity() {
         transportCard.addView(text("Transport readiness", 18f, bold = true))
         adapterText = text("", 14f)
         transportCard.addView(adapterText)
+        transportCard.addView(actionButton("Open LWeb Node · start RP13 + BLE") {
+            startActivity(Intent().setClassName(this, "org.lweb.node.LWebNodeActivity"))
+        })
         root.addView(transportCard)
 
         val skinCard = card()
@@ -161,12 +164,12 @@ class LauncherActivity : Activity() {
         val ledger = countRows(db, "hop_ledger")
         statsText.text = "Pinned peers: $peers\nQueued frames: $queued\nHop-ledger entries: $ledger\nStorage: app-private SQLite"
         adapterText.text = listOf(
-            "RP13 + MNP contract: installed; runtime ingress is not connected to a live radio session.",
-            "BLE Coded PHY: INACTIVE — physical adapter pending.",
+            "RP13 runtime: integrated from pinned RP13 source; start LWeb Node to activate the engine and BLE host.",
+            "BLE GATT: available in integrated RP13 host; requires Bluetooth permission and nearby peer.",
             "Wi-Fi Aware: INACTIVE — physical adapter pending.",
             "Live TUN forwarding: INACTIVE — tunnel lifecycle is not wired.",
             "Audio / voicemail: INACTIVE — audio adapter is not wired.",
-            "Topology routing: PENDING — no live topology provider is attached."
+            "Topology: canonical RP13 map runtime integrated; live observations appear after peer admission."
         ).joinToString("\n\n")
     }
 
