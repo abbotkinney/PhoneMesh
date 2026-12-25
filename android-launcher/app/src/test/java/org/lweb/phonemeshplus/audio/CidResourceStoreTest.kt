@@ -52,6 +52,34 @@ class CidResourceStoreTest {
         assertNull(store.putByCid(byteArrayOf(1), Long.MAX_VALUE, 1L))
     }
 
+    @Test fun verifiedIngressPersistsOnlyBodyMatchingDeclaredCid() {
+        val body = "published resource bytes".toByteArray()
+        val cid = store.cidFor(body)
+        val valid = org.json.JSONObject()
+            .put("resource_blob", org.json.JSONObject()
+                .put("cid", cid)
+                .put("body_b64", android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)))
+        assertEquals(cid, CidResourceStore.persistVerifiedResponse(context, valid.toString()))
+        assertArrayEquals(body, store.getVerifiedByCid(cid, System.currentTimeMillis() / 1000L))
+
+        val mismatch = org.json.JSONObject()
+            .put("resource_blob", org.json.JSONObject()
+                .put("cid", "0".repeat(64))
+                .put("body_b64", android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)))
+        assertNull(CidResourceStore.persistVerifiedResponse(context, mismatch.toString()))
+        assertFalse(store.hasVerifiedCid("0".repeat(64), System.currentTimeMillis() / 1000L))
+    }
+
+    @Test fun verifiedIngressRejectsOversizedAndMalformedResponses() {
+        assertNull(CidResourceStore.persistVerifiedResponse(context, "not-json"))
+        val oversized = ByteArray(CidResourceStore.MAX_BLOB_BYTES + 1) { 1 }
+        val response = org.json.JSONObject()
+            .put("resource_blob", org.json.JSONObject()
+                .put("cid", store.cidFor(oversized))
+                .put("body_b64", android.util.Base64.encodeToString(oversized, android.util.Base64.NO_WRAP)))
+        assertNull(CidResourceStore.persistVerifiedResponse(context, response.toString()))
+    }
+
     @Test fun expiresAtSevenDayBoundary() {
         val cid = store.putByCid(byteArrayOf(1, 2, 3), 1_700_000_000L)!!
         assertNotNull(store.getVerifiedByCid(cid, 1_700_604_799L))
