@@ -16,6 +16,7 @@
     <application
         android:allowBackup="false"
         android:label="PhoneMesh+"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".LauncherActivity"
