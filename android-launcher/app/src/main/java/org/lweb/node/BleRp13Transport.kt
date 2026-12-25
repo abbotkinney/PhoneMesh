@@ -58,9 +58,10 @@ class BleRp13Transport(private val context: Context) {
     private val peerNodeIds = ConcurrentHashMap<String, Int>()
     private val connecting = ConcurrentHashMap.newKeySet<String>()
     private val writing = ConcurrentHashMap.newKeySet<String>()
-    private data class OutboundPacket(val characteristic: UUID, val bytes: ByteArray)
+    private data class OutboundPacket(val characteristic: UUID, val bytes: ByteArray, val onComplete: ((Boolean) -> Unit)? = null)
     private data class AppAssembly(val count: Int, val parts: Array<ByteArray?>, var bytes: Int = 0, val startedAt: Long = System.currentTimeMillis())
     private val outbound = ConcurrentHashMap<String, ConcurrentLinkedQueue<OutboundPacket>>()
+    private val inFlightPackets = ConcurrentHashMap<String, OutboundPacket>()
     private val peerMtu = ConcurrentHashMap<String, Int>()
     private val appAssemblies = ConcurrentHashMap<String, ConcurrentHashMap<Int, AppAssembly>>()
     private val inboundApplicationMessages = ConcurrentLinkedQueue<JSONObject>()
@@ -105,8 +106,8 @@ class BleRp13Transport(private val context: Context) {
                 if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH, 0, null)
                 return
             }
-            if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             if (characteristic.uuid == APP_UUID) {
+                if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                 ingestApplicationFragment(device.address, value.copyOf())
                 return
             }
@@ -118,8 +119,20 @@ class BleRp13Transport(private val context: Context) {
             }
             val sourceNodeId = peerNodeIds[device.address]
             ingressExecutor.execute {
-                if (frame.size == 14) onMnpFrameReceived?.invoke(frame, sourceNodeId)
-                else postReceivedFrame(frame, sourceNodeId)
+                val admitted = try {
+                    if (frame.size == 14) onMnpFrameReceived?.invoke(frame, sourceNodeId) == true
+                    else postReceivedFrame(frame, sourceNodeId)
+                } catch (error: Exception) {
+                    android.util.Log.w("LWebBLE", "Remote frame admission failed", error)
+                    false
+                }
+                if (responseNeeded) {
+                    server?.sendResponse(
+                        device, requestId,
+                        if (admitted) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE,
+                        0, null
+                    )
+                }
             }
         }
     }
@@ -160,6 +173,11 @@ class BleRp13Transport(private val context: Context) {
             val address = gatt.device.address
             writing.remove(address)
             if (status != BluetoothGatt.GATT_SUCCESS) gattWriteFailures.incrementAndGet() else gattWriteSuccesses.incrementAndGet()
+            inFlightPackets.remove(address)?.onComplete?.let { callback ->
+                try { callback(status == BluetoothGatt.GATT_SUCCESS) } catch (error: Exception) {
+                    android.util.Log.w("LWebBLE", "Frame completion callback failed", error)
+                }
+            }
             pumpNext(address)
         }
     }
@@ -261,14 +279,14 @@ class BleRp13Transport(private val context: Context) {
         clients.keys.mapNotNull { peerNodeIds[it] }.distinct().sorted()
 
     /** Queue an RP13 or RP13+MNP frame to one already connected node. */
-    fun sendFrameToNode(nodeId: Int, frame: ByteArray): Boolean {
+    fun sendFrameToNode(nodeId: Int, frame: ByteArray, onComplete: ((Boolean) -> Unit)? = null): Boolean {
         if (!running) throw IllegalStateException("BLE transport is not running")
         if (frame.size !in 13..14) throw IllegalArgumentException("RP13 transport frame must be 13 or 14 bytes")
         val address = peerNodeIds.entries.firstOrNull { it.value == nodeId }?.key
             ?: throw IllegalStateException("BLE peer " + nodeId + " is not connected")
         val queue = outbound.computeIfAbsent(address) { ConcurrentLinkedQueue() }
         if (queue.size >= 256) throw IllegalStateException("BLE transmit queue full for peer " + nodeId)
-        queue.add(OutboundPacket(FRAME_UUID, frame.copyOf()))
+        queue.add(OutboundPacket(FRAME_UUID, frame.copyOf(), onComplete))
         pumpNext(address)
         return true
     }
@@ -301,7 +319,14 @@ class BleRp13Transport(private val context: Context) {
         val queue = outbound[address] ?: return
         val packet = queue.poll() ?: return
         val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(packet.characteristic)
-        if (characteristic == null || !writePacket(gatt, characteristic, packet.bytes)) {
+        if (characteristic == null) {
+            packet.onComplete?.invoke(false)
+            scheduler.schedule({ pumpNext(address) }, 250, TimeUnit.MILLISECONDS)
+            return
+        }
+        inFlightPackets[address] = packet
+        if (!writePacket(gatt, characteristic, packet.bytes)) {
+            inFlightPackets.remove(address, packet)
             queue.add(packet)
             scheduler.schedule({ pumpNext(address) }, 250, TimeUnit.MILLISECONDS)
         }
@@ -469,7 +494,7 @@ class BleRp13Transport(private val context: Context) {
         }
     }
 
-    private fun postReceivedFrame(frame: ByteArray, sourceNodeId: Int?) {
+    private fun postReceivedFrame(frame: ByteArray, sourceNodeId: Int?): Boolean {
         var connection: HttpURLConnection? = null
         try {
             connection = URL(LOCAL_INGRESS).openConnection() as HttpURLConnection
@@ -487,11 +512,14 @@ class BleRp13Transport(private val context: Context) {
             if (code in 200..299) {
                 val cid = CidResourceStore.persistVerifiedResponse(context, response)
                 if (cid != null) android.util.Log.i("LWebResource", "Stored verified BLE resource CID " + cid)
+                return JSONObject(response).optBoolean("accepted", false)
             } else {
                 android.util.Log.w("LWebBLE", "RP13 frame rejected by local host: HTTP " + code)
+                return false
             }
         } catch (error: Exception) {
             android.util.Log.w("LWebBLE", "Could not submit received RP13 frame", error)
+            return false
         } finally {
             connection?.disconnect()
         }
@@ -516,6 +544,8 @@ class BleRp13Transport(private val context: Context) {
         inboundApplicationMessages.clear()
         connecting.clear()
         writing.clear()
+        inFlightPackets.values.forEach { packet -> try { packet.onComplete?.invoke(false) } catch (_: Exception) { } }
+        inFlightPackets.clear()
         outbound.clear()
         try { server?.close() } catch (_: Exception) { }
         server = null
