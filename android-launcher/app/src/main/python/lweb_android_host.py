@@ -416,7 +416,7 @@ class _Handler(BaseHTTPRequestHandler):
             if (
                 resolved.status.value in ("FOUND_LOCAL_CURRENT", "FOUND_LOCAL_STALE")
                 and resolved.cid == fax_result["cid"]
-                and isinstance(resolved.body, bytes)
+                and isinstance(resolved.body, (bytes, bytearray))
                 and 0 < len(resolved.body) <= 32768
                 and hashlib.sha256(resolved.body).hexdigest() == fax_result["cid"]
             ):
