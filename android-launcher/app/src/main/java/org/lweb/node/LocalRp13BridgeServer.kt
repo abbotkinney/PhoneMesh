@@ -14,7 +14,9 @@ class LocalRp13BridgeServer(
     private val transport: BleRp13Transport?,
     private val port: Int = 8766,
     private val allowedOrigins: Set<String> = setOf("https://canoe-stateless.onrender.com"),
-    private val usbSend: ((ByteArray) -> Unit)? = null
+    private val usbSend: ((ByteArray) -> Unit)? = null,
+    private val wifiAwareSend: ((ByteArray) -> Int)? = null,
+    private val wifiAwareStatus: (() -> JSONObject)? = null
 ) {
     @Volatile private var running = false
     private var server: ServerSocket? = null
@@ -82,7 +84,12 @@ class LocalRp13BridgeServer(
                 }
                 if (origin != null && !cors) { respond(socket, 403, JSONObject().put("error", "origin_not_allowed")); return }
                 if (method == "GET" && path == "/v1/status") {
-                    respond(socket, 200, transport?.statusJson() ?: JSONObject().put("service", "lweb-ble-bridge").put("running", false).put("connected_peers", 0).put("unavailable_reason", "ble_unavailable"), corsOrigin = if (cors) origin else null)
+                    val status = JSONObject()
+                        .put("ble", transport?.statusJson() ?: JSONObject().put("running", false).put("unavailable_reason", "ble_unavailable"))
+                        .put("wifi_aware", wifiAwareStatus?.invoke() ?: JSONObject().put("running", false).put("unavailable_reason", "wifi_aware_unavailable"))
+                        .put("usb_cdc", JSONObject().put("available", usbSend != null))
+                        .put("authentication", JSONObject().put("ready", false).put("authenticated_ble_peers", 0))
+                    respond(socket, 200, status, corsOrigin = if (cors) origin else null)
                     return
                 }
                 if (method == "GET" && path == "/v1/messages") {
@@ -117,6 +124,22 @@ class LocalRp13BridgeServer(
                     val peers = ble.sendApplicationMessage(message)
                     respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers)
                         .put("type", message.optString("type")), corsOrigin = if (cors) origin else null)
+                    return
+                }
+                if (method == "POST" && path == "/v1/wifi-aware/send") {
+                    val length = headers["content-length"]?.toIntOrNull() ?: 0
+                    if (length != 13) { respond(socket, 400, JSONObject().put("error", "rp13_frame_must_be_13_bytes"), corsOrigin = if (cors) origin else null); return }
+                    val frame = ByteArray(13)
+                    var offset = 0
+                    while (offset < frame.size) {
+                        val count = input.read(frame, offset, frame.size - offset)
+                        if (count <= 0) break
+                        offset += count
+                    }
+                    if (offset != 13) { respond(socket, 400, JSONObject().put("error", "incomplete_frame"), corsOrigin = if (cors) origin else null); return }
+                    val sender = wifiAwareSend ?: throw IllegalStateException("wifi_aware_unavailable")
+                    val peers = sender(frame)
+                    respond(socket, 202, JSONObject().put("accepted", true).put("queued_peers", peers).put("transport", "wifi-aware"), corsOrigin = if (cors) origin else null)
                     return
                 }
                 if (method == "POST" && path == "/v1/usb/send") {
