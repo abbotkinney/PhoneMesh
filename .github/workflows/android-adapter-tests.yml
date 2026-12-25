@@ -2,7 +2,7 @@ name: Android adapter tests
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, feat/rp13-android-adapters ]
   push:
     branches: [ feat/rp13-android-adapters ]
 
