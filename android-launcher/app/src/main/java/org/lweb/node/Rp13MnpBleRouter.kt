@@ -6,12 +6,19 @@ import org.lweb.phonemeshplus.adapters.*
 import org.lweb.phonemeshplus.audio.CidResourceStore
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 /** Conservative Android MNP route: admitted frames relay only within the local BLE piconet. */
 class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Transport) {
     private val store = MeshSqliteStore(context)
     private val cids = CidResourceStore(context)
     private val hopEngine: Rp13HopReceiver = Rp13HopEngine(store)
+    private val inFlightQueueIds = ConcurrentHashMap.newKeySet<Long>()
+    @Volatile private var closed = false
+    private val retryWorker = Executors.newSingleThreadScheduledExecutor()
+        .also { it.scheduleWithFixedDelay({ if (!closed) drainForwardQueue() }, 1, 1, TimeUnit.SECONDS) }
     private val ingress = Rp13TransportIngress(
         runtime = object : LWebRuntimeBridge {
             override fun onRp13FrameReceived(rp13Frame: ByteArray, transportName: String, peerLinkId: String, rssi: Int?) =
@@ -38,12 +45,13 @@ class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Tra
         }
     )
 
-    fun receive(frame: ByteArray, sourceNodeId: Int?) {
+    fun receive(frame: ByteArray, sourceNodeId: Int?): Boolean {
         require(frame.size == Rp13MnpContract.RP13_MNP_LEN)
-        val source = sourceNodeId?.toString() ?: return
+        val source = sourceNodeId?.toString() ?: return false
         val result = ingress.receive(frame, "ble-gatt", source)
         android.util.Log.i("LWebMNP", "MNP " + result.status + "; relays=" + result.queuedTargets)
         drainForwardQueue()
+        return result.status != Rp13HopEngine.Status.ADMISSION_REJECTED
     }
 
     private fun admitWithAuthoritativeEngine(frame: ByteArray, peerId: String): Rp13FrameAdmission {
@@ -84,18 +92,38 @@ class Rp13MnpBleRouter(private val context: Context, private val ble: BleRp13Tra
     }
 
     private fun drainForwardQueue() {
+        if (closed) return
         store.nextQueued("ble-gatt", 64).forEach { queued ->
             val nodeId = queued.peerId.toIntOrNull() ?: return@forEach
+            if (!inFlightQueueIds.add(queued.id)) return@forEach
             try {
-                ble.sendFrameToNode(nodeId, queued.frame)
-                store.removeQueued(queued.id)
-            } catch (_: Exception) {
-                // Keep queued frames until a later peer/frame event.
+                // Queue completion is tied to the remote GATT write response. The
+                // receiver sends that response only after local RP13 admission.
+                ble.sendFrameToNode(nodeId, queued.frame) { remoteAdmissionConfirmed ->
+                    try {
+                        if (remoteAdmissionConfirmed && !closed) {
+                            store.removeQueued(queued.id)
+                        } else if (!closed) {
+                            store.incrementAttempt(queued.id)
+                        }
+                    } catch (error: Exception) {
+                        android.util.Log.w("LWebMNP", "Could not update forwarding queue state", error)
+                    } finally {
+                        inFlightQueueIds.remove(queued.id)
+                    }
+                }
+            } catch (error: Exception) {
+                inFlightQueueIds.remove(queued.id)
+                try { store.incrementAttempt(queued.id) } catch (_: Exception) { }
+                android.util.Log.w("LWebMNP", "Forwarding attempt could not be started", error)
             }
         }
     }
 
     fun close() {
+        closed = true
+        retryWorker.shutdownNow()
+        inFlightQueueIds.clear()
         cids.close()
         store.close()
     }
