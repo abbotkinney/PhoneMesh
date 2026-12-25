@@ -213,7 +213,8 @@ class LWebNodeActivity : Activity() {
         if (requestCode == BLE_PERMISSION_REQUEST) {
             val denied = grantResults.any { it != PackageManager.PERMISSION_GRANTED }
             if (denied) {
-                status.text = "Bluetooth permissions are required for the LWeb BLE node. Grant them and start again."
+                status.text = "Some radio permissions were denied. The phone's local LWeb node will still start; BLE/Aware will remain unavailable until permissions are granted."
+                startLWebHost()
                 return
             }
             startLWebHost()
@@ -253,11 +254,6 @@ class LWebNodeActivity : Activity() {
     }
 
     private fun startUsbHost(deviceName: String) {
-        val address = TailnetAddress.find()
-        if (address == null) {
-            status.text = "USB board found, but LWeb host requires this phone's Tailscale IPv4 address."
-            return
-        }
         val serviceIntent = Intent(this, LWebHostService::class.java)
             .putExtra(LWebHostService.EXTRA_USB_DEVICE_NAME, deviceName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
