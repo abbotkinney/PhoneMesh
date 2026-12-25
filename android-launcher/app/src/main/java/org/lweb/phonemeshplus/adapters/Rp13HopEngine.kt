@@ -17,7 +17,8 @@ interface Rp13HopReceiver {
         ledgerTtlSeconds: Long,
         targets: List<Rp13HopEngine.HopTarget>,
         shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
-        resourceReady: (ByteArray) -> Boolean = { false }
+        expectedResourceCid: String? = null,
+        cidReady: (String) -> Boolean = { false }
     ): Rp13HopEngine.Result
 }
 
@@ -43,8 +44,10 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
      * @param targets next-hop links selected by the authoritative topology/routing layer.
      * @param shouldForward class-specific routing authorization; direct unicast and
      * reverse ACK must be routed by topology, not flooded blindly.
-     * @param resourceReady must confirm the associated LWeb resource is present
-     * locally and verified before hasResourceBlob traffic is relayed.
+     * @param expectedResourceCid CID resolved by the authoritative LWeb adapter
+     * from an admitted semantic RP13 event/slot binding. Never pass an RID here.
+     * @param cidReady verifies that exact CID is present locally and its bytes hash
+     * to that CID. A missing, malformed, or unverified CID fails closed.
      */
     override fun receive(
         wireFrame: ByteArray,
@@ -52,7 +55,8 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
         ledgerTtlSeconds: Long,
         targets: List<HopTarget>,
         shouldForward: (Rp13MnpContract.HopClass) -> Boolean,
-        resourceReady: (ByteArray) -> Boolean
+        expectedResourceCid: String?,
+        cidReady: (String) -> Boolean
     ): Result {
         require(Rp13MnpContract.isValidWireFrame(wireFrame)) {
             "Hop engine accepts exactly 13-byte RP13 or 14-byte RP13+MNP"
@@ -72,8 +76,13 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
         }
 
         val bridge = Rp13MnpContract.MnpBridge.decode(wireFrame[13])
-        if (bridge.hasResourceBlob && !resourceReady(core)) {
-            return Result(Status.RESOURCE_NOT_READY, hashHex, bridge.remainingHops, 0)
+        if (bridge.hasResourceBlob) {
+            val cid = expectedResourceCid?.lowercase()
+            val validCid = cid != null && cid.matches(Regex("^[0-9a-f]{64}$"))
+            val verified = validCid && runCatching { cidReady(cid!!) }.getOrDefault(false)
+            if (!verified) {
+                return Result(Status.RESOURCE_NOT_READY, hashHex, bridge.remainingHops, 0)
+            }
         }
 
         val policyAllowsRelay = shouldForward(bridge.hopClass)
