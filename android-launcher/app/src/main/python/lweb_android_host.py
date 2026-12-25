@@ -36,6 +36,7 @@ _local_node_id = None
 _fax_collector = None
 _fax_bridge = None
 _host_started_at = time.monotonic()
+_transport_status = {"reported": False, "updated_at_ms": None, "ble": "unknown", "usb_cdc": "unknown", "wifi_aware": "unknown", "ble_connected_peers": 0, "ble_pending_frames": 0}
 
 
 def _json_bytes(value) -> bytes:
@@ -174,8 +175,12 @@ class _Handler(BaseHTTPRequestHandler):
                 "map_runtime": "ready" if _map_runtime is not None else "unavailable",
                 "map_revision": map_revision, "node_count": node_count,
                 "local_node_id": _local_node_id,
-                "ble_transport": "not_reported_by_android_service",
-                "transport_status": "unknown",
+                "transports": dict(_transport_status),
+                "transport_status": (
+                    "unknown" if not _transport_status["reported"] else
+                    "active" if any(_transport_status[key] == "active" for key in ("ble", "usb_cdc", "wifi_aware")) else
+                    "unavailable"
+                ),
                 "rp13_wire_changed": False,
             }))
             return
@@ -235,7 +240,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path).path
-        if route not in ("/v1/rp13/frame", "/v1/hyperlink"):
+        if route not in ("/v1/rp13/frame", "/v1/hyperlink", "/v1/transport/status"):
             self._send(404, _json_bytes({"error": "not_found"}))
             return
         try:
@@ -245,6 +250,35 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if not remote.is_loopback:
             self._send(403, _json_bytes({"error": "frame_ingress_loopback_only"}))
+            return
+        if route == "/v1/transport/status":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length < 1 or length > 4096:
+                self._send(400, _json_bytes({"error": "transport_status_body_size_invalid"}))
+                return
+            try:
+                report = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(report, dict):
+                    raise ValueError("status must be an object")
+                states = {key: report.get(key, "unknown") for key in ("ble", "usb_cdc", "wifi_aware")}
+                if any(value not in ("active", "inactive", "unavailable", "starting", "unknown") for value in states.values()):
+                    raise ValueError("invalid transport state")
+                peers = report.get("ble_connected_peers", 0)
+                pending = report.get("ble_pending_frames", 0)
+                if not isinstance(peers, int) or not 0 <= peers <= 65535 or not isinstance(pending, int) or not 0 <= pending <= 1000000:
+                    raise ValueError("invalid transport counters")
+                with _lock:
+                    _transport_status.update(states)
+                    _transport_status["ble_connected_peers"] = peers
+                    _transport_status["ble_pending_frames"] = pending
+                    _transport_status["reported"] = True
+                    _transport_status["updated_at_ms"] = int(time.time() * 1000)
+                self._send(202, _json_bytes({"accepted": True, "transport_status": "reported"}))
+            except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
+                self._send(422, _json_bytes({"accepted": False, "error": str(error)[:256]}))
             return
         if route == "/v1/hyperlink":
             try:
