@@ -173,11 +173,12 @@ class _Handler(BaseHTTPRequestHandler):
                 native_connection.close()
             self._send(200, _json_bytes({
                 "service": "lweb-resource-node", "api": 1,
-                "status": "engine_ready" if engine_ready else "unavailable",
+                "status": "security_limited" if engine_ready else "unavailable",
                 "storage": stats,
-                "rp13_engine": "ready" if _rp13_engine is not None else "unavailable",
-                "resource_engine": "ready" if _resource_engine is not None else "unavailable",
-                "map_runtime": "ready" if _map_runtime is not None else "unavailable",
+                "rp13_engine": "initialized_ingress_disabled" if _rp13_engine is not None else "unavailable",
+                "rp13_admission": "unauthenticated_hello_only_not_recorded",
+                "resource_engine": "initialized_fail_closed" if _resource_engine is not None else "unavailable",
+                "map_runtime": "local_node_only" if _map_runtime is not None else "unavailable",
                 "map_revision": map_revision, "node_count": node_count,
                 "local_node_id": _local_node_id,
                 "native_transports": native_status,
