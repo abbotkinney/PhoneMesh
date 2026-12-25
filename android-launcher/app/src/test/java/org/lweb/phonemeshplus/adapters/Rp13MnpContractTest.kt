@@ -9,7 +9,7 @@ import org.junit.Test
 @RunWith(RobolectricTestRunner::class)
 class Rp13MnpContractTest {
     private fun runtime(
-        onCore: (ByteArray) -> Unit = {},
+        onCore: (ByteArray) -> Rp13FrameAdmission = { Rp13FrameAdmission(true) },
         onBridge: (Byte) -> Unit = {}
     ) = object : LWebRuntimeBridge {
         override fun onRp13FrameReceived(rp13Frame: ByteArray, transportName: String, peerLinkId: String, rssi: Int?) = onCore(rp13Frame)
@@ -83,12 +83,12 @@ class Rp13MnpContractTest {
         val hopped = mutableListOf<ByteArray>()
         val bridge = mutableListOf<Byte>()
         val receiver = object : Rp13HopReceiver {
-            override fun receive(wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long, targets: List<Rp13HopEngine.HopTarget>, shouldForward: (Rp13MnpContract.HopClass) -> Boolean, resourceReady: (ByteArray) -> Boolean): Rp13HopEngine.Result {
+            override fun receive(wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long, targets: List<Rp13HopEngine.HopTarget>, shouldForward: (Rp13MnpContract.HopClass) -> Boolean, expectedResourceCid: String?, cidReady: (String) -> Boolean): Rp13HopEngine.Result {
                 hopped.add(wireFrame.copyOf())
                 return Rp13HopEngine.Result(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, "test", null, 0)
             }
         }
-        val ingress = Rp13TransportIngress(runtime({ local.add(it.copyOf()) }, { bridge.add(it) }), receiver) { _, _, _ ->
+        val ingress = Rp13TransportIngress(runtime({ local.add(it.copyOf()); Rp13FrameAdmission(true) }, { bridge.add(it) }), receiver) { _, _, _ ->
             Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
         }
         val core = ByteArray(13) { (it + 1).toByte() }
@@ -107,10 +107,10 @@ class Rp13MnpContractTest {
     @Test fun ingressRejectsInvalidLengthBeforeAnyAdmission() {
         var called = false
         val receiver = object : Rp13HopReceiver {
-            override fun receive(wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long, targets: List<Rp13HopEngine.HopTarget>, shouldForward: (Rp13MnpContract.HopClass) -> Boolean, resourceReady: (ByteArray) -> Boolean) =
+            override fun receive(wireFrame: ByteArray, nowUnix: Long, ledgerTtlSeconds: Long, targets: List<Rp13HopEngine.HopTarget>, shouldForward: (Rp13MnpContract.HopClass) -> Boolean, expectedResourceCid: String?, cidReady: (String) -> Boolean) =
                 Rp13HopEngine.Result(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, "test", null, 0)
         }
-        val ingress = Rp13TransportIngress(runtime({ called = true }, { called = true }), receiver) { _, _, _ ->
+        val ingress = Rp13TransportIngress(runtime({ called = true; Rp13FrameAdmission(true) }, { called = true }), receiver) { _, _, _ ->
             called = true
             Rp13HopAdmission(1700000000L, 300L, emptyList(), { true })
         }
