@@ -185,6 +185,9 @@ class LWebNodeActivity : Activity() {
                 if (Build.VERSION.SDK_INT >= 33) {
                     it.add(Manifest.permission.POST_NOTIFICATIONS)
                     it.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                } else {
+                    // Wi-Fi Aware requires location permission on Android 12/12L.
+                    it.add(Manifest.permission.ACCESS_FINE_LOCATION)
                 }
             }
         } else {
