@@ -24,6 +24,7 @@ class LWebHostService : Service() {
     private var localBridge: LocalRp13BridgeServer? = null
     private var mnpRouter: Rp13MnpBleRouter? = null
     private var usbTransport: UsbCdcRp13Transport? = null
+    private var wifiAwareTransport: WifiAwareRp13Transport? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -81,6 +82,20 @@ class LWebHostService : Service() {
                 updateNotification("LWeb node " + result + " · BLE unavailable: " +
                     (bleError.message ?: "permission or adapter unavailable"))
             }
+            try {
+                wifiAwareTransport?.stop()
+                val aware = WifiAwareRp13Transport(this, ::postWifiAwareFrame)
+                if (aware.start()) {
+                    wifiAwareTransport = aware
+                    updateNotification("LWeb node " + result + " · BLE + Wi-Fi Aware discovery active")
+                } else {
+                    wifiAwareTransport = null
+                    updateNotification("LWeb node " + result + " · Wi-Fi Aware unsupported, unavailable, or permission denied")
+                }
+            } catch (awareError: Exception) {
+                wifiAwareTransport = null
+                android.util.Log.w("LWebAware", "Wi-Fi Aware startup failed", awareError)
+            }
         } catch (error: Exception) {
             updateNotification("LWeb host failed: " + (error.message ?: "startup error"))
             stopSelf(startId)
@@ -96,6 +111,8 @@ class LWebHostService : Service() {
         mnpRouter = null
         try { usbTransport?.stop() } catch (_: Exception) { }
         usbTransport = null
+        try { wifiAwareTransport?.stop() } catch (_: Exception) { }
+        wifiAwareTransport = null
         try { bleTransport?.stop() } catch (_: Exception) { }
         bleTransport = null
         try {
@@ -104,6 +121,25 @@ class LWebHostService : Service() {
             }
         } catch (_: Exception) { }
         super.onDestroy()
+    }
+
+    private fun postWifiAwareFrame(frame: ByteArray) {
+        if (frame.size != 13) return
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL("http://127.0.0.1:8765/v1/rp13/frame").openConnection() as HttpURLConnection
+            connection.connectTimeout = 2500
+            connection.readTimeout = 2500
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.setFixedLengthStreamingMode(frame.size)
+            connection.outputStream.use { it.write(frame) }
+            val code = connection.responseCode
+            if (code !in 200..299) android.util.Log.w("LWebAware", "RP13 Aware frame rejected: HTTP " + code)
+        } catch (error: Exception) {
+            android.util.Log.w("LWebAware", "Could not submit Wi-Fi Aware RP13 frame", error)
+        } finally { connection?.disconnect() }
     }
 
     private fun postUsbFrame(frame: ByteArray) {
