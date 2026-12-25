@@ -1,0 +1,873 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p backend
+mkdir -p android-launcher/app/src/main/java/org/lweb/phonemeshplus
+
+# ==============================================================================
+# 1. SELF-HOSTED NODE.JS + FASTIFY + SQLITE RELAY BACKEND (With Unix Time Sync)
+# ==============================================================================
+cat << 'EOF' > backend/package.json
+{
+  "name": "phonemesh-plus-relay",
+  "version": "1.1.0",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "dependencies": {
+    "fastify": "^5.1.0",
+    "better-sqlite3": "^11.5.0"
+  }
+}
+EOF
+
+cat << 'EOF' > backend/server.js
+import Fastify from 'fastify';
+import Database from 'better-sqlite3';
+
+const fastify = Fastify({ logger: true, bodyLimit: 32768 }); // Hard 32 KB limit
+const db = new Database('./phonemesh_plus.sqlite');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS bundles (
+    msg_id TEXT PRIMARY KEY,
+    dest_hash TEXT NOT NULL,
+    packet_type INTEGER NOT NULL,
+    payload BLOB NOT NULL,
+    expires_at_unix INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_dest ON bundles(dest_hash);
+`);
+
+const nowUnix = () => Math.floor(Date.now() / 1000);
+
+// Auto-purge expired bundles using Unix epoch seconds
+setInterval(() => {
+  db.prepare('DELETE FROM bundles WHERE expires_at_unix <= ?').run(nowUnix());
+}, 60_000);
+
+fastify.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (req, body, done) => done(null, body));
+
+fastify.post('/v1/drop', async (req, reply) => {
+  const buf = req.body;
+  if (!Buffer.isBuffer(buf) || buf.length < 28 || buf.length > 32768) {
+    return reply.code(400).send({ error: 'Bundle must be 28..32768 bytes' });
+  }
+  const packetType = buf[2];
+  const msgId = buf.subarray(4, 12).toString('hex');
+  const destHash = buf.subarray(12, 20).toString('hex');
+  const ttlSec = packetType === 0x05 ? 7 * 86400 : 86400; // 7 days VM, 24h standard
+
+  db.prepare('INSERT OR IGNORE INTO bundles (msg_id, dest_hash, packet_type, payload, expires_at_unix) VALUES (?, ?, ?, ?, ?)')
+    .run(msgId, destHash, packetType, buf, nowUnix() + ttlSec);
+
+  return { ok: true, msgId, serverUnix: nowUnix() };
+});
+
+fastify.get('/v1/pull/:destHash', async (req, reply) => {
+  const { destHash } = req.params;
+  if (!/^[0-9a-fA-F]{16}$/.test(destHash)) {
+    return reply.code(400).send({ error: 'Invalid 8-byte hex destHash' });
+  }
+  const rows = db.prepare(`
+    SELECT msg_id, packet_type, payload FROM bundles
+    WHERE dest_hash = ? AND expires_at_unix > ?
+    ORDER BY (packet_type = 3) DESC LIMIT 50
+  `).all(destHash.toLowerCase(), nowUnix());
+
+  return {
+    serverUnix: nowUnix(),
+    count: rows.length,
+    bundles: rows.map(r => ({
+      msgId: r.msg_id,
+      packetType: r.packet_type,
+      base64: r.payload.toString('base64')
+    }))
+  };
+});
+
+fastify.listen({ port: 8080, host: '0.0.0.0' });
+EOF
+
+# ==============================================================================
+# 2. ANDROID LAUNCHER GRADLE & MANIFEST (PhoneMesh+)
+# ==============================================================================
+cat << 'EOF' > android-launcher/settings.gradle.kts
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = "PhoneMeshPlus"
+include(":app")
+EOF
+
+cat << 'EOF' > android-launcher/build.gradle.kts
+plugins {
+    id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+}
+EOF
+
+cat << 'EOF' > android-launcher/app/build.gradle.kts
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "org.lweb.phonemeshplus"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "org.lweb.phonemeshplus"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = 2
+        versionName = "1.1-venice"
+    }
+
+    buildFeatures { compose = true }
+    composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+    kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.compose.ui:ui:1.7.2")
+    implementation("androidx.compose.material3:material3:1.3.0")
+    implementation("com.google.zxing:core:3.5.3")
+}
+EOF
+
+cat << 'EOF' > android-launcher/app/src/main/AndroidManifest.xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://android.com">
+
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <uses-feature android:name="android.hardware.wifi.aware" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:label="PhoneMesh+"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".LauncherActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lweb" android:host="join" />
+                <data android:scheme="web" android:host="join" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".MeshVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
+EOF
+
+# ==============================================================================
+# 3. KOTLIN CORE: UNIX CLOCK, OFFLINE APK SHARE SERVER, FASTIFY SYNC & AUDIO
+# ==============================================================================
+cat << 'EOF' > android-launcher/app/src/main/java/org/lweb/phonemeshplus/MeshCore.kt
+package org.lweb.phonemeshplus
+
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.le.AdvertisingSetParameters
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.VpnService
+import android.net.wifi.WifiManager
+import android.net.wifi.aware.WifiAwareManager
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Base64
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.URL
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Unix Epoch Timekeeper (4-byte unsigned seconds) with +/- 900s (15 min) offline drift tolerance
+ * and automatic calibration when touching the self-hosted Fastify backend.
+ */
+object UnixClock {
+    private val driftOffsetSec = AtomicLong(0L)
+    const val CLOCK_DRIFT_GRACE_SEC = 900L
+
+    fun nowUnix(): Long = (System.currentTimeMillis() / 1000L) + driftOffsetSec.get()
+
+    fun calibrateFromServer(serverUnix: Long) {
+        val localRaw = System.currentTimeMillis() / 1000L
+        driftOffsetSec.set(serverUnix - localRaw)
+    }
+
+    fun isExpired(expiresAtUnix: Long): Boolean = nowUnix() > (expiresAtUnix + CLOCK_DRIFT_GRACE_SEC)
+}
+
+object RadioPrivileges {
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    fun isCodedPhySupported(adapter: BluetoothAdapter?): Boolean = adapter?.isLeCodedPhySupported ?: false
+    fun isWifiAwareAvailable(context: Context): Boolean =
+        (context.getSystemService(Context.WIFI_AWARE_SERVICE) as? WifiAwareManager)?.isAvailable == true
+
+    fun buildCodedPhyAdvParams(useCodedPhy: Boolean): AdvertisingSetParameters =
+        AdvertisingSetParameters.Builder()
+            .setLegacyMode(!useCodedPhy)
+            .setConnectable(true)
+            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
+            .apply {
+                if (useCodedPhy) {
+                    setPrimaryPhy(BluetoothDevice.PHY_LE_CODED)
+                    setSecondaryPhy(BluetoothDevice.PHY_LE_CODED)
+                }
+            }.build()
+
+    fun buildDualPhyScanSettings(useCodedPhy: Boolean): ScanSettings =
+        ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+            .apply {
+                if (useCodedPhy) {
+                    setLegacy(false)
+                    setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+                }
+            }.build()
+
+    @Suppress("DEPRECATION")
+    fun acquireWifiRangeLock(context: Context) {
+        if (wifiLock?.isHeld == true) return
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        wifiLock = wm.createWifiLock(mode, "PhoneMeshPlus:WifiRange").apply { setReferenceCounted(false); acquire() }
+    }
+}
+
+object TrafficPolicy {
+    const val MAX_BUNDLE_BYTES = 32 * 1024
+    const val WINDOW_MS = 20_000L
+    const val TTL_STANDARD_SEC = 86_400L      // 24 hours in Unix seconds
+    const val TTL_VOICEMAIL_SEC = 7 * 86_400L // 7 days in Unix seconds
+
+    private val windowStart = AtomicLong(0L)
+    private val sentInWindow = AtomicLong(0L)
+
+    @Synchronized
+    fun canSendBytes(bytes: Int): Boolean {
+        if (bytes !in 1..MAX_BUNDLE_BYTES) return false
+        val now = System.currentTimeMillis()
+        if (now - windowStart.get() >= WINDOW_MS) {
+            windowStart.set(now)
+            sentInWindow.set(bytes.toLong())
+            return true
+        }
+        if (sentInWindow.get() + bytes <= MAX_BUNDLE_BYTES) {
+            sentInWindow.addAndGet(bytes.toLong())
+            return true
+        }
+        return false
+    }
+}
+
+data class StoredItem(
+    val id: Long,
+    val type: Int,
+    val label: String,
+    val bytes: ByteArray,
+    val createdAtUnix: Long,
+    val expiresAtUnix: Long,
+    val syncedToCloud: Boolean = false
+)
+
+object LocalStore {
+    val items = ConcurrentHashMap<Long, StoredItem>()
+    val contacts = ConcurrentHashMap<String, String>()
+
+    fun purgeExpired() {
+        items.entries.removeIf { UnixClock.isExpired(it.value.expiresAtUnix) }
+    }
+}
+
+/**
+ * Serves PhoneMesh+.apk over local Wi-Fi / Hotspot on port 8090 with a landing page
+ * guiding the recipient past Android's default Play Store / Unknown Sources prompt.
+ */
+object LocalApkDropServer {
+    private val executor = Executors.newCachedThreadPool()
+    private var serverSocket: ServerSocket? = null
+    @Volatile private var running = false
+
+    fun getLocalHotspotIp(): String {
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return "192.168.43.1"
+        for (intf in interfaces) {
+            if (!intf.isUp || intf.isLoopback) continue
+            for (addr in intf.inetAddresses) {
+                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    return addr.hostAddress ?: "192.168.43.1"
+                }
+            }
+        }
+        return "192.168.43.1"
+    }
+
+    fun start(context: Context, port: Int = 8090): String {
+        val apkFile = File(context.applicationInfo.sourceDir)
+        if (!running) {
+            running = true
+            executor.execute {
+                ServerSocket(port).use { server ->
+                    serverSocket = server
+                    while (running) {
+                        val client = try { server.accept() } catch (_: Exception) { break }
+                        executor.execute {
+                            client.use { sock ->
+                                val reqLine = sock.getInputStream().bufferedReader().readLine() ?: ""
+                                val out = sock.getOutputStream()
+                                if (reqLine.startsWith("GET /PhoneMeshPlus.apk")) {
+                                    val header = "HTTP/1.1 200 OK\r\n" +
+                                            "Content-Type: application/vnd.android.package-archive\r\n" +
+                                            "Content-Disposition: attachment; filename=\"PhoneMeshPlus.apk\"\r\n" +
+                                            "Content-Length: ${apkFile.length()}\r\n\r\n"
+                                    out.write(header.toByteArray())
+                                    FileInputStream(apkFile).use { it.copyTo(out) }
+                                } else {
+                                    val html = """
+                                        <!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
+                                        <body style="font-family:sans-serif;background:#F7F7F5;color:#1C1E21;padding:24px;">
+                                        <h2>PhoneMesh+ (Venice Beach, CA)</h2>
+                                        <p>Off-grid launcher &amp; 7-day voicemail box.</p>
+                                        <p><a href="/PhoneMeshPlus.apk" style="display:inline-block;padding:12px 18px;background:#2B5B6C;color:#fff;text-decoration:none;border-radius:8px;">1. Download PhoneMesh+.apk</a></p>
+                                        <p style="font-size:13px;color:#555;">2. Because your phone defaults to the Play Store, tap <b>Settings &rarr; Allow from this source</b> when prompted, then press Home and select <b>PhoneMesh+</b>.</p>
+                                        </body></html>
+                                    """.trimIndent().toByteArray()
+                                    val header = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.size}\r\n\r\n"
+                                    out.write(header.toByteArray())
+                                    out.write(html)
+                                }
+                                out.flush()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return "http://${getLocalHotspotIp()}:$port/"
+    }
+
+    fun stop() {
+        running = false
+        serverSocket?.close()
+        serverSocket = null
+    }
+}
+
+/**
+ * Optional HTTP sync client for your self-hosted Node.js + Fastify + SQLite server.
+ * Uploads queued <=32 KB bundles when online and calibrates Unix clock drift.
+ */
+object BackendSyncBridge {
+    private val executor = Executors.newSingleThreadExecutor()
+
+    fun syncNow(baseUrl: String, myDestHashHex: String, onDone: (String) -> Unit) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (cleanUrl.isEmpty()) return
+
+        executor.execute {
+            try {
+                // 1. Push un-synced local bundles <= 32 KB
+                var pushed = 0
+                for ((id, item) in LocalStore.items) {
+                    if (!item.syncedToCloud && item.bytes.size in 28..TrafficPolicy.MAX_BUNDLE_BYTES) {
+                        val conn = (URL("$cleanUrl/v1/drop").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = 5000
+                            readTimeout = 5000
+                            setRequestProperty("Content-Type", "application/octet-stream")
+                        }
+                        conn.outputStream.use { it.write(item.bytes) }
+                        if (conn.responseCode == 200) {
+                            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                            if (json.has("serverUnix")) UnixClock.calibrateFromServer(json.getLong("serverUnix"))
+                            LocalStore.items[id] = item.copy(syncedToCloud = true)
+                            pushed++
+                        }
+                    }
+                }
+
+                // 2. Pull bundles addressed to our 8-byte hex nodeHash
+                val pullConn = (URL("$cleanUrl/v1/pull/$myDestHashHex").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                var pulled = 0
+                if (pullConn.responseCode == 200) {
+                    val json = JSONObject(pullConn.inputStream.bufferedReader().readText())
+                    if (json.has("serverUnix")) UnixClock.calibrateFromServer(json.getLong("serverUnix"))
+                    val arr = json.getJSONArray("bundles")
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val raw = Base64.decode(obj.getString("base64"), Base64.DEFAULT)
+                        val pType = obj.getInt("packetType")
+                        val id = obj.getString("msgId").take(15).toLongOrNull(16) ?: (UnixClock.nowUnix() + i)
+                        if (!LocalStore.items.containsKey(id)) {
+                            val ttl = if (pType == 5) TrafficPolicy.TTL_VOICEMAIL_SEC else TrafficPolicy.TTL_STANDARD_SEC
+                            LocalStore.items[id] = StoredItem(
+                                id = id,
+                                type = pType,
+                                label = if (pType == 5) "Synced VM (${raw.size / 1024}KB)" else "Synced Note (${raw.size}B)",
+                                bytes = raw,
+                                createdAtUnix = UnixClock.nowUnix(),
+                                expiresAtUnix = UnixClock.nowUnix() + ttl,
+                                syncedToCloud = true
+                            )
+                            pulled++
+                        }
+                    }
+                }
+                onDone("Synced: ↑$pushed ↓$pulled (Unix ${UnixClock.nowUnix()})")
+            } catch (e: Exception) {
+                onDone("Offline mode (queued locally)")
+            }
+        }
+    }
+}
+
+object CryptoKit {
+    fun getOrCreateKeys(context: Context): Pair<ByteArray, ByteArray> {
+        val prefs = context.getSharedPreferences("pmplus_keys", Context.MODE_PRIVATE)
+        val pubB64 = prefs.getString("pub", null)
+        val privB64 = prefs.getString("priv", null)
+        if (pubB64 != null && privB64 != null) {
+            return Base64.decode(pubB64, Base64.NO_WRAP) to Base64.decode(privB64, Base64.NO_WRAP)
+        }
+        val kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        prefs.edit()
+            .putString("pub", Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP))
+            .putString("priv", Base64.encodeToString(kp.private.encoded, Base64.NO_WRAP))
+            .apply()
+        return kp.public.encoded to kp.private.encoded
+    }
+
+    fun nodeHashHex(pubKey: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(pubKey).take(8).joinToString("") { "%02x".format(it) }
+
+    fun sign(data: ByteArray, privEncoded: ByteArray): ByteArray {
+        val priv = KeyFactory.getInstance("Ed25519").generatePrivate(PKCS8EncodedKeySpec(privEncoded))
+        return Signature.getInstance("Ed25519").apply { initSign(priv); update(data) }.sign()
+    }
+
+    fun verify(data: ByteArray, sig: ByteArray, pubEncoded: ByteArray): Boolean = try {
+        val pub = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(pubEncoded))
+        Signature.getInstance("Ed25519").apply { initVerify(pub); update(data) }.verify(sig)
+    } catch (_: Exception) { false }
+
+    fun buildQrBitmap(uriText: String, size: Int = 512): Bitmap {
+        val matrix = QRCodeWriter().encode(uriText, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 1))
+        return Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565).apply {
+            for (x in 0 until size) for (y in 0 until size) {
+                setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            }
+        }
+    }
+}
+
+object OfflineAlert {
+    fun notifyIfOffGrid(context: Context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        if (!online) {
+            try {
+                RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
+            } catch (_: Exception) {
+                ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85).startTone(ToneGenerator.TONE_PROP_ACK, 300)
+            }
+        }
+    }
+}
+
+class OpusVmAudio(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var file: File? = null
+    private var player: MediaPlayer? = null
+
+    fun startRecord() {
+        val f = File(context.cacheDir, "vm_${UnixClock.nowUnix()}.ogg")
+        file = f
+        recorder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()).apply {
+            setAudioSource(MediaRecorder.AudioSource.MIC)
+            setOutputFormat(MediaRecorder.OutputFormat.OGG)
+            setAudioEncoder(MediaRecorder.AudioEncoder.OPUS)
+            setAudioSamplingRate(16000)
+            setAudioChannels(1)
+            setAudioEncodingBitRate(10000)
+            setMaxDuration(15000)
+            setMaxFileSize(25600)
+            setOutputFile(f.absolutePath)
+            prepare()
+            start()
+        }
+    }
+
+    fun stopRecord(): ByteArray? = try {
+        recorder?.stop(); recorder?.release(); recorder = null
+        file?.readBytes()?.also { file?.delete() }
+    } catch (_: Exception) { recorder?.release(); recorder = null; null }
+
+    fun play(bytes: ByteArray) {
+        player?.release()
+        val f = File(context.cacheDir, "play_${UnixClock.nowUnix()}.ogg").apply { writeBytes(bytes) }
+        player = MediaPlayer().apply {
+            setDataSource(f.absolutePath)
+            setOnCompletionListener { it.release(); f.delete() }
+            prepare()
+            start()
+        }
+    }
+}
+
+class MeshVpnService : VpnService() {
+    private var tun: ParcelFileDescriptor? = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (tun == null) {
+            tun = Builder().setSession("PhoneMeshPlusTun").addAddress("10.77.0.1", 24).addRoute("10.77.0.0", 24).establish()
+        }
+        return START_STICKY
+    }
+    override fun onDestroy() { tun?.close(); tun = null; super.onDestroy() }
+}
+EOF
+
+# ==============================================================================
+# 4. LAUNCHER UI (PhoneMesh+ • Unix Timestamps • Share APK • Fastify Sync)
+# ==============================================================================
+cat << 'EOF' > android-launcher/app/src/main/java/org/lweb/phonemeshplus/LauncherActivity.kt
+package org.lweb.phonemeshplus
+
+import android.Manifest
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.VpnService
+import android.os.Bundle
+import android.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.UUID
+
+class LauncherActivity : ComponentActivity() {
+    private lateinit var keys: Pair<ByteArray, ByteArray>
+    private lateinit var vmAudio: OpusVmAudio
+
+    private val permReq = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    private val vpnReq = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) startService(Intent(this, MeshVpnService::class.java))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        keys = CryptoKit.getOrCreateKeys(this)
+        vmAudio = OpusVmAudio(this)
+        RadioPrivileges.acquireWifiRangeLock(this)
+        handleJoinIntent(intent)
+        permReq.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION))
+        setContent { LauncherUi() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleJoinIntent(intent)
+    }
+
+    private fun handleJoinIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if ((uri.scheme == "lweb" || uri.scheme == "web") && uri.host == "join") {
+            val alias = uri.getQueryParameter("alias")?.take(32) ?: "Neighbor"
+            val pub = Base64.decode(uri.getQueryParameter("sig") ?: return, Base64.URL_SAFE)
+            val proof = Base64.decode(uri.getQueryParameter("proof") ?: return, Base64.URL_SAFE)
+            if (CryptoKit.verify(alias.toByteArray() + pub, proof, pub)) {
+                LocalStore.contacts[CryptoKit.nodeHashHex(pub)] = alias
+            }
+        }
+    }
+
+    @Composable
+    private fun LauncherUi() {
+        val prefs = remember { getSharedPreferences("pmplus_ui", Context.MODE_PRIVATE) }
+        val btAdapter = remember { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
+        val codedPhy = remember { RadioPrivileges.isCodedPhySupported(btAdapter) }
+        val wifiAware = remember { RadioPrivileges.isWifiAwareAvailable(this@LauncherActivity) }
+        val myHash = remember { CryptoKit.nodeHashHex(keys.first) }
+
+        var showTutorial by remember { mutableStateOf(!prefs.getBoolean("tut_done", false)) }
+        var darkSkin by remember { mutableStateOf(prefs.getBoolean("dark_skin", false)) }
+        var alias by remember { mutableStateOf(prefs.getString("alias", "VeniceNode") ?: "VeniceNode") }
+        var relayUrl by remember { mutableStateOf(prefs.getString("relay_url", "") ?: "") }
+        var showRelayDrawer by remember { mutableStateOf(false) }
+        var draft by remember { mutableStateOf("") }
+        var isRec by remember { mutableStateOf(false) }
+        var qrTitle by remember { mutableStateOf("") }
+        var qrSubtitle by remember { mutableStateOf("") }
+        var qrBmp by remember { mutableStateOf<Bitmap?>(null) }
+        var status by remember { mutableStateOf("Unix ${UnixClock.nowUnix()} • 32 KB / 20s Paced") }
+        var sosArmed by remember { mutableStateOf(false) }
+        var tick by remember { mutableIntStateOf(0) }
+
+        val bg = if (darkSkin) Color(0xFF121518) else Color(0xFFF7F7F5)
+        val surface = if (darkSkin) Color(0xFF1B2024) else Color(0xFFFFFFFF)
+        val ink = if (darkSkin) Color(0xFFE8ECEF) else Color(0xFF1C1E21)
+        val muted = Color(0xFF687078)
+        val hairline = if (darkSkin) Color(0xFF2A3137) else Color(0xFFE2E5E8)
+        val accent = if (darkSkin) Color(0xFF5FA8B8) else Color(0xFF2B5B6C)
+
+        val feed = remember(tick) {
+            LocalStore.purgeExpired()
+            LocalStore.items.values.sortedByDescending { it.createdAtUnix }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize().background(bg).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("PhoneMesh+", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                    Text(
+                        "Venice Beach, CA • ID ${myHash.take(6)} • PHY:${if (codedPhy) "Coded" else "1M"} • Aware:${if (wifiAware) "ON" else "OFF"}",
+                        fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = muted
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Share", fontSize = 11.sp, color = accent, modifier = Modifier.border(1.dp, hairline, RoundedCornerShape(6.dp)).clickable {
+                        val url = LocalApkDropServer.start(this@LauncherActivity)
+                        qrTitle = "Share PhoneMesh+ Off-Grid"
+                        qrSubtitle = "1. Join this phone's Hotspot\n2. Scan QR -> $url\n3. Tap Settings -> Allow from this source"
+                        qrBmp = CryptoKit.buildQrBitmap(url)
+                    }.padding(horizontal = 7.dp, vertical = 4.dp))
+                    Text("Sync", fontSize = 11.sp, color = accent, modifier = Modifier.border(1.dp, hairline, RoundedCornerShape(6.dp)).clickable {
+                        showRelayDrawer = !showRelayDrawer
+                    }.padding(horizontal = 7.dp, vertical = 4.dp))
+                    Text("Skin", fontSize = 11.sp, color = accent, modifier = Modifier.border(1.dp, hairline, RoundedCornerShape(6.dp)).clickable {
+                        darkSkin = !darkSkin; prefs.edit().putBoolean("dark_skin", darkSkin).apply()
+                    }.padding(horizontal = 7.dp, vertical = 4.dp))
+                    Text("TUN", fontSize = 11.sp, color = accent, modifier = Modifier.border(1.dp, hairline, RoundedCornerShape(6.dp)).clickable {
+                        VpnService.prepare(this@LauncherActivity)?.let { vpnReq.launch(it) } ?: startService(Intent(this@LauncherActivity, MeshVpnService::class.java))
+                    }.padding(horizontal = 7.dp, vertical = 4.dp))
+                }
+            }
+
+            if (showRelayDrawer) {
+                Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(8.dp)).border(1.dp, hairline, RoundedCornerShape(8.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = relayUrl,
+                        onValueChange = { relayUrl = it; prefs.edit().putString("relay_url", it).apply() },
+                        placeholder = { Text("Self-hosted Fastify URL (e.g. http://192.168.1.50:8080)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(onClick = {
+                        BackendSyncBridge.syncNow(relayUrl, myHash) { msg ->
+                            runOnUiThread { status = msg; tick++ }
+                        }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = accent)) {
+                        Text("Sync Now & Calibrate Unix Clock", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            if (showTutorial) {
+                Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(8.dp)).border(1.dp, hairline, RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Quick Setup • PhoneMesh+", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                    Text("1. Pair offline via QR (lweb://join) or beam APK via Share.\n2. Messages pace at <=32 KB per 20s using 4B Unix timestamps.\n3. Notes clear in 24h; voicemails chime off-grid & clear in 7 days.", fontSize = 12.sp, color = muted)
+                    OutlinedTextField(value = alias, onValueChange = { alias = it.take(24) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = {
+                        prefs.edit().putString("alias", alias).putBoolean("tut_done", true).apply()
+                        showTutorial = false
+                    }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("Start PhoneMesh+", fontSize = 12.sp) }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    val proof = CryptoKit.sign(alias.toByteArray() + keys.first, keys.second)
+                    val uri = Uri.Builder().scheme("lweb").authority("join")
+                        .appendQueryParameter("alias", alias)
+                        .appendQueryParameter("sig", Base64.encodeToString(keys.first, Base64.URL_SAFE or Base64.NO_WRAP))
+                        .appendQueryParameter("proof", Base64.encodeToString(proof, Base64.URL_SAFE or Base64.NO_WRAP))
+                        .build().toString()
+                    qrTitle = "Scan to Pair Off-Grid"
+                    qrSubtitle = "Camera opens PhoneMesh+ via lweb://join"
+                    qrBmp = CryptoKit.buildQrBitmap(uri)
+                }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)) {
+                    Text("My Pair QR (${LocalStore.contacts.size})", fontSize = 12.sp, color = ink)
+                }
+
+                Button(onClick = {
+                    if (!isRec) {
+                        vmAudio.startRecord(); isRec = true; status = "Recording Opus 10kbps (15s cap)..."
+                    } else {
+                        isRec = false
+                        val audio = vmAudio.stopRecord()
+                        if (audio != null && TrafficPolicy.canSendBytes(audio.size)) {
+                            val nowU = UnixClock.nowUnix()
+                            val id = UUID.randomUUID().mostSignificantBits
+                            LocalStore.items[id] = StoredItem(id, 5, "Voicemail (${audio.size / 1024}KB • @${nowU})", audio, nowU, nowU + TrafficPolicy.TTL_VOICEMAIL_SEC)
+                            OfflineAlert.notifyIfOffGrid(this@LauncherActivity)
+                            status = "Voicemail queued (${audio.size / 1024}KB • 7d TTL)"
+                            tick++
+                        } else {
+                            status = "Rate limit: max 32 KB per 20s"
+                        }
+                    }
+                }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
+                    Text(if (isRec) "Stop & Save VM" else "Record VM (15s)", fontSize = 12.sp, color = Color.White)
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = draft, onValueChange = { draft = it }, placeholder = { Text("Note (24h TTL)...", fontSize = 12.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                TextButton(onClick = {
+                    val raw = draft.trim().toByteArray()
+                    if (raw.isNotEmpty() && TrafficPolicy.canSendBytes(raw.size)) {
+                        val nowU = UnixClock.nowUnix()
+                        val id = UUID.randomUUID().mostSignificantBits
+                        LocalStore.items[id] = StoredItem(id, 2, "${draft.trim()} (@${nowU})", raw, nowU, nowU + TrafficPolicy.TTL_STANDARD_SEC)
+                        draft = ""; status = "Queued (${raw.size}B • Unix $nowU)"; tick++
+                    } else if (raw.isNotEmpty()) {
+                        status = "Paced: wait 20s for next 32 KB window"
+                    }
+                }) { Text("Send", color = accent) }
+            }
+
+            Column(Modifier.weight(1f).fillMaxWidth().background(surface, RoundedCornerShape(8.dp)).border(1.dp, hairline, RoundedCornerShape(8.dp)).padding(12.dp)) {
+                Text("Offline Box (24h Notes • 7d Voicemails)", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ink)
+                Text(status, fontSize = 11.sp, color = muted)
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(feed) { item ->
+                        Row(Modifier.fillMaxWidth().border(1.dp, hairline, RoundedCornerShape(6.dp)).clickable {
+                            if (item.type == 5) vmAudio.play(item.bytes)
+                        }.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(item.label, fontSize = 12.sp, color = ink)
+                            if (item.type == 5) Text("Play", fontSize = 11.sp, color = accent)
+                        }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(8.dp)).border(1.dp, hairline, RoundedCornerShape(8.dp)).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (!sosArmed) "Priority Mesh Ping" else "Tap again to queue priority ping", fontSize = 12.sp, color = if (sosArmed) accent else muted, modifier = Modifier.clickable {
+                    if (!sosArmed) sosArmed = true else { sosArmed = false; status = "Priority ping queued (TTL=15)" }
+                })
+                Text("Call 911", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = accent, modifier = Modifier.clickable {
+                    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:911")))
+                })
+            }
+        }
+
+        if (qrBmp != null) {
+            AlertDialog(
+                onDismissRequest = { qrBmp = null; LocalApkDropServer.stop() },
+                confirmButton = { TextButton(onClick = { qrBmp = null; LocalApkDropServer.stop() }) { Text("Done") } },
+                title = { Text(qrTitle, fontSize = 15.sp) },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(bitmap = qrBmp!!.asImageBitmap(), contentDescription = "QR", modifier = Modifier.size(220.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text(qrSubtitle, fontSize = 11.sp)
+                    }
+                }
+            )
+        }
+    }
+}
+EOF
+
+echo "PhoneMesh+ (Unix Time + Off-Grid APK Share + Fastify Sync) generated."
