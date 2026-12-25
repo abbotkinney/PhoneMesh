@@ -86,7 +86,12 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
         }
 
         val policyAllowsRelay = shouldForward(bridge.hopClass)
-        val canRelay = bridge.remainingHops > 0 && policyAllowsRelay
+        if (!policyAllowsRelay) {
+            // Do not consume the duplicate ledger for a route class that this
+            // node cannot currently handle; the sender must be able to retry.
+            return Result(Status.POLICY_BLOCKED, hashHex, bridge.remainingHops, 0)
+        }
+        val canRelay = bridge.remainingHops > 0
         val forwarded = if (canRelay) {
             val decremented = bridge.decrementForForwarding()
             Rp13MnpContract.attachMnpBridge(core, decremented)
@@ -110,7 +115,6 @@ class Rp13HopEngine(private val store: MeshSqliteStore) : Rp13HopReceiver {
         val status = when {
             !recorded -> Status.DUPLICATE
             bridge.remainingHops == 0 -> Status.HOP_LIMIT_EXHAUSTED
-            !policyAllowsRelay -> Status.POLICY_BLOCKED
             uniqueTargets.isEmpty() -> Status.ACCEPTED_LOCAL_ONLY
             else -> Status.QUEUED
         }
