@@ -22,6 +22,32 @@ class CidResourceStore(context: Context) :
         const val MAX_TTL_SECONDS = 604_800L
         const val MAX_BLOB_BYTES = 32_768
         private const val TABLE = "cid_blobs"
+
+        /**
+         * Accepts only a host response containing a bounded blob whose bytes
+         * independently hash to the declared CID. The CID is never used as a
+         * database key until the body has passed this check.
+         */
+        fun persistVerifiedResponse(context: Context, response: String): String? {
+            val blob = try { org.json.JSONObject(response).optJSONObject("resource_blob") }
+                catch (_: Exception) { null } ?: return null
+            val expectedCid = blob.optString("cid").lowercase()
+            if (!expectedCid.matches(Regex("^[0-9a-f]{64}$"))) return null
+            val encoded = blob.optString("body_b64")
+            if (encoded.isBlank() || encoded.length > 44_000) return null
+            val bytes = try {
+                android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            } catch (_: IllegalArgumentException) { return null }
+            if (bytes.isEmpty() || bytes.size > MAX_BLOB_BYTES) return null
+            val store = CidResourceStore(context.applicationContext)
+            return try {
+                if (store.cidFor(bytes) != expectedCid) return null
+                val now = System.currentTimeMillis() / 1000L
+                val storedCid = store.putByCid(bytes, now) ?: return null
+                if (storedCid != expectedCid || !store.hasVerifiedCid(expectedCid, now)) null
+                else expectedCid
+            } finally { store.close() }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
