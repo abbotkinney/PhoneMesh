@@ -67,6 +67,23 @@ class Rp13MnpContractTest {
         catch (_: IllegalArgumentException) { }
     }
 
+
+    @Test fun failedForwardingAttemptIsRetainedWithBackoff() {
+        val store = MeshSqliteStore(RuntimeEnvironment.getApplication())
+        val now = System.currentTimeMillis()
+        val id = store.enqueue("peer-7", "ble-gatt", ByteArray(13), now)
+        assertEquals(1, store.nextQueued("ble-gatt", nowMs = now).size)
+
+        store.incrementAttempt(id)
+        assertTrue(store.nextQueued("ble-gatt", nowMs = now).isEmpty())
+
+        val retried = store.nextQueued("ble-gatt", nowMs = now + 1000L)
+        assertEquals(1, retried.size)
+        assertEquals(id, retried.single().id)
+        assertEquals(1, retried.single().attempts)
+        store.close()
+    }
+
     @Test fun resourceBlobIsRejectedByDefaultWithoutVerifier() {
         val engine = Rp13HopEngine(MeshSqliteStore(RuntimeEnvironment.getApplication()))
         val core = ByteArray(13) { (it + 1).toByte() }
