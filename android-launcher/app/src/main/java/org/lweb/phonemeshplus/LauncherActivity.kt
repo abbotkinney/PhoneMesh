@@ -165,13 +165,13 @@ class LauncherActivity : Activity() {
         statsText.text = "Pinned peers: $peers\nQueued frames: $queued\nHop-ledger entries: $ledger\nStorage: app-private SQLite"
         adapterText.text = listOf(
             "RP13 engine + LWeb resource/map runtime: integrated from the pinned RP13 source.",
-            "BLE GATT: connected to RP13 frame ingress and the bounded application-message channel; requires nearby peers and Bluetooth permission.",
-            "MNP: one-byte bridge and persistent hop ledger connected for local BLE piconet flooding; resource-bearing relays fail closed without an authoritative CID.",
+            "BLE GATT: discovery and unauthenticated HELLO observation only. State-changing frames and application messages are rejected until signed peer authentication is connected.",
+            "MNP: hop ledger and queue code exist, but forwarding is disabled until authenticated peer identity and authoritative route/resource bindings are available.",
             "USB CDC: SLIP-framed 13-byte RP13 serial transport connected; board firmware must speak the repository's SLIP serial contract.",
-            "Opus voice: recording, CID storage, chunked BLE send/receive, and playback are connected; microphone permission is requested only when recording.",
-            "Wi-Fi Aware: discovery and 13-byte RP13 message transport are connected when supported and permissioned; no voice channel or MNP forwarding over Aware yet.",
+            "Opus voice: local recording, CID storage, and playback are implemented. Phone-to-phone delivery is disabled pending authenticated application messaging and durable transfer recovery.",
+            "Wi-Fi Aware: discovery and outbound/inbound 13-byte HELLO transport are implemented when supported and permissioned. State-changing RP13 and application traffic is rejected pending peer authentication.",
             "VPN/TUN forwarding: not yet connected.",
-            "RP13E peer authentication: not connected. Unsigned and unverified resource admission is disabled; publisher-authenticated resources remain unavailable."
+            "Peer authentication: no verified Ed25519 handshake is connected to radio ingress. Unauthenticated HELLO frames are discovery only; other RP13 operations are rejected. Resource publishing/resolution is fail-closed until a publisher verifier and slot bindings are configured."
         ).joinToString("\n\n")
     }
 
