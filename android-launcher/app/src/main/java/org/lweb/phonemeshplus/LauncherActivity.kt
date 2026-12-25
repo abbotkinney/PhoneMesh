@@ -165,7 +165,7 @@ class LauncherActivity : Activity() {
         statsText.text = "Stored peer-key records (not used for admission): $peers\nQueued frames (not transmitted): $queued\nHop-ledger entries (not forwarding): $ledger\nStorage: app-private SQLite"
         adapterText.text = listOf(
             "Pinned RP13 codec/engine and resource/map runtime are packaged. Incoming HELLO is discovery-only and is not admitted as a peer or topology node until authenticated.",
-            "BLE GATT: discovery and unauthenticated HELLO observation only. State-changing frames and application messages are rejected until signed peer authentication is connected.",
+            "BLE GATT: advertising, scanning and HELLO receipt only. Claimed node IDs are not bound to peer identities or added to topology. State-changing frames and application messages are rejected pending signed peer authentication.",
             "MNP: hop ledger and queue code exist, but forwarding is disabled until authenticated peer identity and authoritative route/resource bindings are available.",
             "USB CDC: SLIP-framed 13-byte RP13 serial transport is implemented; live attachment is shown in transport health. Unauthenticated ingress is limited to HELLO discovery; state-changing frames are rejected.",
             "Opus voice: local recording, CID storage, and playback are implemented. Phone-to-phone delivery is disabled pending authenticated application messaging and durable transfer recovery.",
