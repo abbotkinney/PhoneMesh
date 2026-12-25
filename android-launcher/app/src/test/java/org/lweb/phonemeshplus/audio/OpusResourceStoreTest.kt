@@ -78,22 +78,10 @@ class OpusResourceStoreTest {
         assertFalse(store.hasValidResource(hash, 101L))
     }
 
-    @Test fun rp13ResourceCallbackFailsClosedWithoutResolverMatch() {
+    @Test fun hopEngineRequiresTheExactVerifiedCidForResourceFlaggedFrame() {
         val bytes = validOggOpus()
-        val hash = store.saveVerifiedOgg(bytes, 100L)!!
-        val core = ByteArray(13) { it.toByte() }
-        val ready = store.resourceReadyCallback(
-            resolveSha256ForRp13Core = { candidate -> if (candidate.contentEquals(core)) hash else null },
-            nowUnix = { 101L }
-        )
-        assertTrue(ready(core))
-        assertFalse(ready(ByteArray(12)))
-        assertFalse(store.resourceReadyCallback({ null }, { 101L })(core))
-    }
-
-    @Test fun hopEngineUsesVerifiedStoreCallbackForResourceFlaggedFrame() {
-        val bytes = validOggOpus()
-        val hash = store.saveVerifiedOgg(bytes, 100L)!!
+        val cidStore = CidResourceStore(context)
+        val cid = cidStore.putByCid(bytes, 100L)!!
         val core = ByteArray(13) { (it + 1).toByte() }
         val hopDb = MeshSqliteStore(context)
         try {
@@ -107,19 +95,32 @@ class OpusResourceStoreTest {
                     hopClass = Rp13MnpContract.HopClass.STORE_CARRY_FORWARD
                 )
             )
-            val ready = store.resourceReadyCallback(
-                resolveSha256ForRp13Core = { candidate ->
-                    if (candidate.contentEquals(core)) hash else null
-                },
-                nowUnix = { 101L }
-            )
             val result = engine.receive(
-                packet, 101L, 300L, emptyList(), { true }, ready
+                packet, 101L, 300L, emptyList(), { true },
+                expectedResourceCid = cid,
+                cidReady = { candidate -> cidStore.hasVerifiedCid(candidate, 101L) }
             )
             assertEquals(Rp13HopEngine.Status.ACCEPTED_LOCAL_ONLY, result.status)
             assertEquals(0, result.queuedTargets)
+
+            val wrongCid = "0".repeat(64)
+            val rejected = engine.receive(
+                packet, 102L, 300L, emptyList(), { true },
+                expectedResourceCid = wrongCid,
+                cidReady = { candidate -> cidStore.hasVerifiedCid(candidate, 102L) }
+            )
+            assertEquals(Rp13HopEngine.Status.RESOURCE_NOT_READY, rejected.status)
+
+            val unresolved = engine.receive(
+                packet, 103L, 300L, emptyList(), { true },
+                expectedResourceCid = null,
+                cidReady = { candidate -> cidStore.hasVerifiedCid(candidate, 103L) }
+            )
+            assertEquals(Rp13HopEngine.Status.RESOURCE_NOT_READY, unresolved.status)
         } finally {
             hopDb.close()
+            cidStore.close()
+            context.deleteDatabase(CidResourceStore.DATABASE_NAME)
         }
     }
 }
