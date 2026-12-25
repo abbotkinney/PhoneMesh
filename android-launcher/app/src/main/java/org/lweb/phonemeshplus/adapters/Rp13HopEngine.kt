@@ -48,22 +48,16 @@ class Rp13HopEngine(private val store: MeshSqliteStore) {
         }
         require(nowUnix in 0L..0xffff_ffffL) { "Unix seconds must fit unsigned 32-bit ledger field" }
         require(ledgerTtlSeconds in 1L..0xffff_ffffL)
+        require(nowUnix + ledgerTtlSeconds <= 0xffff_ffffL) { "Hop expiry must fit unsigned 32-bit ledger field" }
         val core = Rp13MnpContract.extractRp13(wireFrame)
         val hash = sha256Prefix16(core)
         val hashHex = hash.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
         // A plain 13-byte RP13 frame has no hop budget or forwarding class.
-        // It is admitted locally by RP13, but must not be relayed by guessing policy.
+        // Deliver it to RP13 locally; do not create a dedupe ledger entry that
+        // could suppress a later 14-byte MNP-wrapped copy of the same core.
         if (wireFrame.size == Rp13MnpContract.RP13_LEN) {
-            val recorded = store.recordHopAndQueue(
-                hash, nowUnix, nowUnix + ledgerTtlSeconds, 0, 0,
-                Rp13MnpContract.HopClass.DIRECT_UNICAST.wireValue,
-                nowUnix, emptyList(), null
-            )
-            return Result(
-                if (recorded) Status.ACCEPTED_LOCAL_ONLY else Status.DUPLICATE,
-                hashHex, null, 0
-            )
+            return Result(Status.ACCEPTED_LOCAL_ONLY, hashHex, null, 0)
         }
 
         val bridge = Rp13MnpContract.MnpBridge.decode(wireFrame[13])
@@ -71,7 +65,8 @@ class Rp13HopEngine(private val store: MeshSqliteStore) {
             return Result(Status.RESOURCE_NOT_READY, hashHex, bridge.remainingHops, 0)
         }
 
-        val canRelay = bridge.remainingHops > 0 && shouldForward(bridge.hopClass)
+        val policyAllowsRelay = shouldForward(bridge.hopClass)
+        val canRelay = bridge.remainingHops > 0 && policyAllowsRelay
         val forwarded = if (canRelay) {
             val decremented = bridge.decrementForForwarding()
             Rp13MnpContract.attachMnpBridge(core, decremented)
@@ -95,7 +90,7 @@ class Rp13HopEngine(private val store: MeshSqliteStore) {
         val status = when {
             !recorded -> Status.DUPLICATE
             bridge.remainingHops == 0 -> Status.HOP_LIMIT_EXHAUSTED
-            !shouldForward(bridge.hopClass) -> Status.POLICY_BLOCKED
+            !policyAllowsRelay -> Status.POLICY_BLOCKED
             uniqueTargets.isEmpty() -> Status.ACCEPTED_LOCAL_ONLY
             else -> Status.QUEUED
         }
