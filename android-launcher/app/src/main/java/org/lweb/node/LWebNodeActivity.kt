@@ -2,6 +2,11 @@ package org.lweb.node
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -31,6 +36,7 @@ class LWebNodeActivity : Activity() {
         private const val BLE_PERMISSION_REQUEST = 1302
         private const val VOICE_PERMISSION_REQUEST = 1303
         private const val VOICE_CHUNK_BYTES = 5000
+        private const val USB_PERMISSION_ACTION = "org.lweb.phonemeshplus.USB_PERMISSION"
     }
 
     private lateinit var status: TextView
@@ -42,11 +48,23 @@ class LWebNodeActivity : Activity() {
     private var pendingVoiceBytes: ByteArray? = null
     private data class VoiceAssembly(val hash: String, val chunks: Array<String?>)
     private val voiceAssemblies = mutableMapOf<String, VoiceAssembly>()
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != USB_PERMISSION_ACTION) return
+            val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (granted && device != null) startUsbHost(device.deviceName)
+            else status.text = "USB permission was not granted."
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         opusAudio = OpusVmAudio(this)
         opusStore = OpusResourceStore(this)
+        val usbFilter = IntentFilter(USB_PERMISSION_ACTION)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbPermissionReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(usbPermissionReceiver, usbFilter)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
@@ -91,6 +109,10 @@ class LWebNodeActivity : Activity() {
             }
         })
 
+        content.addView(Button(this).apply {
+            text = "Connect USB LoRa / RP13 board"
+            setOnClickListener { connectUsbBoard() }
+        })
         content.addView(Button(this).apply {
             text = "Start LWeb Node + BLE"
             setOnClickListener { requestBlePermissionsAndStart() }
@@ -206,6 +228,40 @@ class LWebNodeActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
         else startService(serviceIntent)
         status.text = "Starting LWeb node at " + address + ":" + LWebHostService.PORT + " with BLE discovery."
+    }
+
+    private fun connectUsbBoard() {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val device = manager.deviceList.values.firstOrNull { candidate ->
+            (0 until candidate.interfaceCount).any { candidate.getInterface(it).interfaceClass == 0x02 } &&
+                (0 until candidate.interfaceCount).any { candidate.getInterface(it).interfaceClass == 0x0A }
+        }
+        if (device == null) {
+            status.text = "No USB CDC ACM device detected. The board must expose the RP13 SLIP serial interface."
+            return
+        }
+        if (manager.hasPermission(device)) startUsbHost(device.deviceName)
+        else {
+            val pending = PendingIntent.getBroadcast(
+                this, 1304, Intent(USB_PERMISSION_ACTION).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            )
+            manager.requestPermission(device, pending)
+            status.text = "Waiting for Android USB permission for " + device.deviceName
+        }
+    }
+
+    private fun startUsbHost(deviceName: String) {
+        val address = TailnetAddress.find()
+        if (address == null) {
+            status.text = "USB board found, but LWeb host requires this phone's Tailscale IPv4 address."
+            return
+        }
+        val serviceIntent = Intent(this, LWebHostService::class.java)
+            .putExtra(LWebHostService.EXTRA_USB_DEVICE_NAME, deviceName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+        else startService(serviceIntent)
+        status.text = "Starting RP13 SLIP over USB CDC for " + deviceName
     }
 
     private fun requestVoicePermissionAndRecord() {
@@ -337,6 +393,7 @@ class LWebNodeActivity : Activity() {
     override fun onDestroy() {
         runCatching { opusAudio.release() }
         runCatching { opusStore.close() }
+        runCatching { unregisterReceiver(usbPermissionReceiver) }
         super.onDestroy()
     }
 
