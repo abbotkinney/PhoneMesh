@@ -16,11 +16,12 @@ object TopologyRouteSelector {
         val id: String,
         val from: String,
         val to: String,
-        val directed: Boolean = true,
+        val directed: Boolean = false,
         val evidenceGrade: String? = null,
         val kind: String? = null,
         val evidence: String? = null,
         val live: Boolean = false,
+        val radioAssumed: Boolean? = null,
         val lastSeenMs: Long? = null,
         val seenSeconds: Double? = null,
         val km: Double? = null
@@ -46,11 +47,11 @@ object TopologyRouteSelector {
     )
 
     private fun grade(link: Link): String = when {
-        link.evidenceGrade in evidenceRules -> link.evidenceGrade!!
+        link.evidenceGrade?.let { it in evidenceRules } == true -> link.evidenceGrade!!
         link.kind == "observed" || link.evidence == "observed" -> if (link.live) "A" else "B"
         link.kind == "reported" || link.evidence == "reported" -> "C"
         link.kind == "inferred" || link.evidence == "inferred" || link.kind == "prediction" ->
-            if (link.live) "D" else "E"
+            if (link.radioAssumed == false) "D" else "E"
         else -> "E"
     }
 
