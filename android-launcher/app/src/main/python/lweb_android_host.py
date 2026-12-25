@@ -73,7 +73,8 @@ def _open_engine(root: str):
     _library = LWebResourceLibrary(Path(root) / "resource-library")
     _resource_engine = LWebResourceEngine(library=_library)
     # Development namespace only. Production must install the real verifier.
-    _resource_engine.register_namespace("venice", allow_unsigned=True)
+    # Fail closed: no development unsigned publisher admission in the Android host.
+    _resource_engine.register_namespace("venice", allow_unsigned=False)
     _rp13_engine = UnifiedRP13Engine(_build_anchor_bytes())
     _map_runtime = LWebMapRuntime(_rp13_engine, _resource_engine)
     _fax_collector = FaxTransferCollector(max_inflight=8, ttl_ms=120_000)
@@ -206,7 +207,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 result = _resource_engine.resolve(
                     name, now_s=int(time.time()),
-                    policy=ResolvePolicy(allow_unverified=True),
+                    policy=ResolvePolicy(allow_unverified=False),
                 )
             if result.status.value not in ("FOUND_LOCAL_CURRENT", "FOUND_LOCAL_STALE"):
                 self._send(404, _json_bytes({
