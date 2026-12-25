@@ -65,7 +65,7 @@ class LWebNodeActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(content) }
         content.addView(TextView(this).apply { text = "LWeb Node"; textSize = 28f })
         content.addView(TextView(this).apply {
-            text = "Private two-phone resource and RP13 network"; textSize = 16f
+            text = "RP13 discovery node · authenticated data transfer not enabled"; textSize = 16f
         })
 
         ownTailnetAddress = TailnetAddress.find()
@@ -107,7 +107,7 @@ class LWebNodeActivity : Activity() {
             setOnClickListener { connectUsbBoard() }
         })
         content.addView(Button(this).apply {
-            text = "Start LWeb Node + BLE + Wi-Fi Aware"
+            text = "Start RP13 discovery transports"
             setOnClickListener { requestBlePermissionsAndStart() }
         })
 
@@ -118,7 +118,7 @@ class LWebNodeActivity : Activity() {
         })
 
         content.addView(TextView(this).apply {
-            text = "Voice messages"; textSize = 20f
+            text = "Local Opus audio"; textSize = 20f
             setPadding(0, 28, 0, 8)
         })
         voiceStatus = TextView(this).apply {
@@ -132,7 +132,7 @@ class LWebNodeActivity : Activity() {
         })
         content.addView(Button(this).apply {
             text = "Stop recording and save locally"
-            setOnClickListener { stopAndSendVoice() }
+            setOnClickListener { stopAndSaveVoice() }
         })
         content.addView(Button(this).apply {
             text = "Incoming voice delivery unavailable"
@@ -142,8 +142,8 @@ class LWebNodeActivity : Activity() {
             text = "Play saved local recording"
             setOnClickListener {
                 val bytes = pendingVoiceBytes
-                if (bytes != null && opusAudio.playOggBytes(bytes)) voiceStatus.text = "Playing received Opus voice message."
-                else voiceStatus.text = "No verified received voice message is ready."
+                if (bytes != null && opusAudio.playOggBytes(bytes)) voiceStatus.text = "Playing saved local recording."
+                else voiceStatus.text = "No verified local recording is ready."
             }
         })
 
@@ -269,7 +269,7 @@ class LWebNodeActivity : Activity() {
         else voiceStatus.text = "Could not start Opus recording. Check microphone permission and device support."
     }
 
-    private fun stopAndSendVoice() {
+    private fun stopAndSaveVoice() {
         val bytes = opusAudio.stopRecording()
         if (bytes == null) {
             voiceStatus.text = "No active recording to stop."
