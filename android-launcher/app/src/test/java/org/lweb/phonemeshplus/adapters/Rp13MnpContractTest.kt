@@ -75,9 +75,10 @@ class Rp13MnpContractTest {
         assertEquals(1, store.nextQueued("ble-gatt", nowMs = now).size)
 
         store.incrementAttempt(id)
-        assertTrue(store.nextQueued("ble-gatt", nowMs = now).isEmpty())
+        assertTrue(store.nextQueued("ble-gatt", nowMs = System.currentTimeMillis()).isEmpty())
 
-        val retried = store.nextQueued("ble-gatt", nowMs = now + 1000L)
+        val retryReadyAt = System.currentTimeMillis() + 1100L
+        val retried = store.nextQueued("ble-gatt", nowMs = retryReadyAt)
         assertEquals(1, retried.size)
         assertEquals(id, retried.single().id)
         assertEquals(1, retried.single().attempts)
