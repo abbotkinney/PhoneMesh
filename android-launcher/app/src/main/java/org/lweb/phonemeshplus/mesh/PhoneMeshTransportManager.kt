@@ -26,11 +26,17 @@ class PhoneMeshTransportManager(private val router: HopRouter) : AutoCloseable {
     @Synchronized
     fun activeTransportIds(): List<String> = owned.keys.toList()
 
+    /** Detaches current transports but leaves the manager reusable by a restarted service. */
+    @Synchronized
+    fun stop() {
+        owned.keys.toList().forEach(router::detach)
+        owned.clear()
+    }
+
     @Synchronized
     override fun close() {
         if (closed) return
+        stop()
         closed = true
-        owned.keys.toList().forEach(router::detach)
-        owned.clear()
     }
 }

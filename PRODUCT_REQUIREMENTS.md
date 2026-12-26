@@ -27,7 +27,7 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Trusted contacts can be removed/revoked locally.
 - Voice and SOS payloads are encrypted per recipient with X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 signatures.
 - Identity private keys and local voicemail audio are encrypted with Android Keystore AES-GCM.
-- Wi-Fi Aware data paths are currently open at the link layer; PhoneMesh voice/SOS payloads remain end-to-end encrypted at the application layer.
+- Wi-Fi Aware data paths are open at the link layer; PhoneMesh voice/SOS payloads remain end-to-end encrypted at the application layer.
 - Key rotation, remote revocation propagation, recovery, and independent security review remain required.
 
 ## Queue and retention
@@ -37,6 +37,13 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Queue retries after transport failure and retries accepted outbound packets until a signed final-recipient receipt arrives.
 - SOS replay IDs are persisted for the 12-hour SOS retention window.
 - A foreground service owns transports and the durable queue independently of the Activity. Physical background/process-restart verification remains required.
+
+## Diagnostics and world tests
+- Diagnostics can isolate Google Nearby Connections from Wi-Fi Aware by enabling one and disabling the other.
+- Payload-free logs record run ID, node hash, packet ID/type, TTL, hop count, byte count, transport, result, and SHA-256 hash.
+- tx_copy and relay_tx_copy entries are recorded immediately after the shared traffic budget charges a destination copy. Their timestamps and byte counts are the evidence for rolling-window checks.
+- WORLD_TEST_PLAN.md defines required physical two-phone, three-phone, isolated Wi-Fi Aware, traffic-budget, restart/retry, and SOS tests.
+- Every physical test remains NOT RUN until actual phones produce and retain logs.
 
 ## SOS
 - SOS is a small, ordinary UI action, not an oversized emergency button.
@@ -52,15 +59,11 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Built-in Venice Sand, Boardwalk Dusk, Pacific Sage themes and editable accent color.
 - Activity is available from the Android launcher and can be selected as the Home app.
 
-## Current source implementation status
-Source on feature/complete-phone-mesh includes the items above except the items explicitly listed as remaining. The Wi-Fi Aware data-path implementation is new source and must pass CI and physical device tests before it is considered operational. Even after CI passes, no physical radio or multi-hop claim is valid until device tests are run.
-
 ## Remaining completion gates
 1. Pass unit tests, lint, and debug APK assembly on the latest commit.
-2. Test two physical Android phones with cellular service disabled: Nearby discovery, QR pairing, trust approval, voice recording, encrypted delivery, playback, and signed receipt.
-3. Independently test Wi-Fi Aware data-path setup and voice transfer between two physical devices.
-4. Test three physical phones A-to-B-to-C with direct A-to-C connectivity disabled. Verify B automatically relays and C plays the voice note.
+2. Run the physical two-phone Nearby voice test and independently run the two-phone Wi-Fi Aware data-path test.
+3. Run the three-phone A-to-B-to-C voice relay test with direct A-to-C connectivity unavailable.
+4. Run the rolling 32 KiB/20-second budget test from per-copy diagnostic timestamps.
 5. Test interruption/recovery, queue persistence, retransmission, duplicate handling, retention, SOS replay rejection, foreground service operation, and process restart.
-6. Capture packet logs and verify the 32 KiB complete-bundle cap and rolling 32 KiB/20-second PhoneMesh payload budget across destination copies.
-7. Complete key rotation/revocation/recovery, permission/background/battery testing, and independent security review.
-8. Preserve raw logs, phone models, Android versions, timestamps, packet hashes, and APK hashes for every world-test run.
+6. Complete key rotation/revocation/recovery, permission/background/battery testing, and independent security review.
+7. Preserve raw logs, phone models, Android versions, timestamps, packet hashes, and APK hashes for every world-test run.

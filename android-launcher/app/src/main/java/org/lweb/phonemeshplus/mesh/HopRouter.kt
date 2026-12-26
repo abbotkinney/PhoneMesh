@@ -1,6 +1,22 @@
 package org.lweb.phonemeshplus.mesh
 
 import java.util.LinkedHashMap
+import java.security.MessageDigest
+
+data class PacketDiagnostic(
+    val timestampMs: Long,
+    val elapsedRealtimeNs: Long,
+    val event: String,
+    val packetId: String?,
+    val packetType: String?,
+    val ttl: Int?,
+    val hopCount: Int?,
+    val byteCount: Int,
+    val budgetedCopies: Int,
+    val transportId: String?,
+    val outcome: String,
+    val sha256: String
+)
 
 class HopRouter(
     private val onLocalPacket: (MeshPacket) -> Unit,
@@ -8,7 +24,8 @@ class HopRouter(
     private val onTransportError: (String, Throwable) -> Unit,
     private val dedupCapacity: Int = DEFAULT_DEDUP_CAPACITY,
     private val trafficBudget: TrafficBudget = TrafficBudget(),
-    private val onRelayDeferred: (MeshPacket) -> Unit = {}
+    private val onRelayDeferred: (MeshPacket) -> Unit = {},
+    private val onDiagnosticEvent: (PacketDiagnostic) -> Unit = {}
 ) {
     enum class ReceiveStatus { DELIVERED, RELAYED, PARTIALLY_RELAYED, RELAY_FAILED, DUPLICATE, INVALID, LOCAL_DELIVERY_FAILED, DEDUP_CAPACITY_EXCEEDED }
     data class ReceiveResult(val status: ReceiveStatus, val relayedOn: List<String> = emptyList(), val failedOn: Map<String, String> = emptyMap(), val error: String? = null)
@@ -30,7 +47,12 @@ class HopRouter(
             transports[transport.transportId] = transport
             try {
                 transport.start(
-                    onRawPacketReceived = { raw -> onReceiveResult(transport.transportId, receive(raw, transport.transportId)) },
+                    onRawPacketReceived = { raw ->
+                        val result = receive(raw, transport.transportId)
+                        val packet = runCatching { MeshPacketCodec.decode(raw) }.getOrNull()
+                        emitDiagnostic("rx", packet, transport.transportId, result.status.name, raw.size, raw)
+                        onReceiveResult(transport.transportId, result)
+                    },
                     onTransportError = { error -> onTransportError(transport.transportId, error) }
                 )
             } catch (failure: Throwable) {
@@ -84,10 +106,15 @@ class HopRouter(
                     failed[transport.transportId] = "Payload exceeds transport limit"
                     continue
                 }
+                var chargedCopies = 0
                 val result = transport.sendPaced(raw.copyOf()) {
                     trafficBudget.acquire(raw.size.toLong())
+                    chargedCopies++
+                    emitDiagnostic("tx_copy", packet, transport.transportId, "budget_acquired", raw.size, raw, 1)
                 }
                 if (result.acceptedDestinations > 0) sent += transport.transportId
+                emitDiagnostic("tx", packet, transport.transportId,
+                    "accepted=${result.acceptedDestinations};failed=${result.failedDestinations.size}", raw.size, raw, chargedCopies)
                 result.failedDestinations.forEach { (destination, message) ->
                     failed["${transport.transportId}@${destination}"] = message
                 }
@@ -135,9 +162,14 @@ class HopRouter(
                     failed[transport.transportId] = "Payload exceeds transport limit"
                     continue
                 }
+                var chargedCopies = 0
                 val result = transport.sendPaced(relayBytes.copyOf()) {
                     trafficBudget.acquire(relayBytes.size.toLong())
+                    chargedCopies++
+                    emitDiagnostic("relay_tx_copy", forwardedPacket, transport.transportId, "budget_acquired", relayBytes.size, relayBytes, 1)
                 }
+                emitDiagnostic("relay_tx", forwardedPacket, transport.transportId,
+                    "accepted=${result.acceptedDestinations};failed=${result.failedDestinations.size}", relayBytes.size, relayBytes, chargedCopies)
                 if (result.acceptedDestinations > 0) relayed += transport.transportId
                 result.failedDestinations.forEach { (destination, message) -> failed["${transport.transportId}@${destination}"] = message }
             } catch (error: Exception) {
@@ -156,6 +188,16 @@ class HopRouter(
             }
         }
         return ReceiveResult(status, relayedOn = relayed, failedOn = failed)
+    }
+
+    private fun emitDiagnostic(event: String, packet: MeshPacket?, transportId: String?, outcome: String, byteCount: Int, raw: ByteArray, budgetedCopies: Int = 0) {
+        val hash = MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
+        val diagnostic = PacketDiagnostic(
+            System.currentTimeMillis(), System.nanoTime(), event,
+            packet?.let { java.lang.Long.toUnsignedString(it.packetId) },
+            packet?.type?.name, packet?.ttl, packet?.hopCount, byteCount, budgetedCopies, transportId, outcome, hash
+        )
+        runCatching { onDiagnosticEvent(diagnostic) }
     }
 
     fun activeTransportIds(): List<String> = synchronized(transportsLock) { transports.keys.toList() }

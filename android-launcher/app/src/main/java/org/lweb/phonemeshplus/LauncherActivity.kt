@@ -117,6 +117,10 @@ class LauncherActivity : Activity() {
             setOnClickListener { showSkinEditor() }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
+        root.addView(Button(this).apply {
+            text = "Diagnostics / world test"
+            setOnClickListener { showDiagnostics() }
+        })
 
         val safetyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         safetyActions.addView(Button(this).apply {
@@ -183,6 +187,65 @@ class LauncherActivity : Activity() {
         setContentView(root)
     }
  
+    private fun showDiagnostics() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 8)
+        }
+        panel.addView(TextView(this).apply {
+            text = "Run ID: ${runtime.diagnostics.runId}\nNode: ${identity.nodeHash().joinToString("") { "%02x".format(it) }}\nQueue: ${runtime.pendingQueueCount()} pending packet(s)"
+            textSize = 12f
+        })
+        val nearby = CheckBox(this).apply {
+            text = "Google Nearby Connections"
+            isChecked = runtime.isTransportEnabled("google-nearby")
+        }
+        nearby.setOnCheckedChangeListener { _, enabled ->
+            runtime.setTransportEnabled("google-nearby", enabled)
+            if (enabled) startTransportsWhenPermitted()
+        }
+        panel.addView(nearby)
+        val aware = CheckBox(this).apply {
+            text = "Wi-Fi Aware data path"
+            isChecked = runtime.isTransportEnabled("android-wifi-aware")
+            isEnabled = packageManager.hasSystemFeature("android.hardware.wifi.aware")
+        }
+        aware.setOnCheckedChangeListener { _, enabled ->
+            runtime.setTransportEnabled("android-wifi-aware", enabled)
+            if (enabled) startTransportsWhenPermitted()
+        }
+        panel.addView(aware)
+        panel.addView(TextView(this).apply {
+            text = "Active: ${runtime.activeTransportIds().joinToString().ifEmpty { "none" }}\n\nRecent evidence:"
+            textSize = 12f
+            setPadding(0, 10, 0, 4)
+        })
+        val log = TextView(this).apply {
+            text = runtime.exportDiagnostics().takeLast(6000)
+            textSize = 10f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        panel.addView(ScrollView(this).apply { addView(log) }, LinearLayout.LayoutParams(-1, 360))
+        AlertDialog.Builder(this)
+            .setTitle("Physical test diagnostics")
+            .setView(panel)
+            .setNegativeButton("New test run") { _, _ ->
+                runtime.newDiagnosticRun()
+                showDiagnostics()
+            }
+            .setNeutralButton("Share evidence") { _, _ ->
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "PhoneMesh test run ${runtime.diagnostics.runId}")
+                    putExtra(Intent.EXTRA_TEXT, runtime.exportDiagnostics())
+                }
+                startActivity(Intent.createChooser(share, "Share PhoneMesh test evidence"))
+            }
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
     private fun showSkinEditor() {
         val choices = PhoneMeshSkins.names() + "Custom accent color…"
         AlertDialog.Builder(this)
@@ -385,13 +448,15 @@ class LauncherActivity : Activity() {
 
     private fun requiredTransportPermissions(): Array<String> {
         val permissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val nearbyEnabled = runtime.isTransportEnabled("google-nearby")
+        val awareEnabled = runtime.isTransportEnabled("android-wifi-aware")
+        if (nearbyEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             permissions += Manifest.permission.BLUETOOTH_SCAN
             permissions += Manifest.permission.BLUETOOTH_ADVERTISE
             permissions += Manifest.permission.BLUETOOTH_CONNECT
         }
-        if (Build.VERSION.SDK_INT <= 32) permissions += Manifest.permission.ACCESS_FINE_LOCATION
-        if (Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.NEARBY_WIFI_DEVICES
+        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT <= 32) permissions += Manifest.permission.ACCESS_FINE_LOCATION
+        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.NEARBY_WIFI_DEVICES
         return permissions.distinct().toTypedArray()
     }
 

@@ -12,6 +12,8 @@ import android.os.Looper
 import android.os.Build
 import org.lweb.phonemeshplus.mesh.HopRouter
 import org.lweb.phonemeshplus.mesh.MeshPacket
+import org.lweb.phonemeshplus.mesh.PacketDiagnostic
+import org.lweb.phonemeshplus.mesh.DiagnosticsStore
 import org.lweb.phonemeshplus.mesh.MeshQueueDispatcher
 import org.lweb.phonemeshplus.mesh.MeshQueueStore
 import org.lweb.phonemeshplus.mesh.NearbyConnectionsTransport
@@ -53,6 +55,8 @@ class PhoneMeshRuntime private constructor(context: Context) {
     val contacts = ContactStore(app)
     val voiceStore = VoiceNoteStore(app)
     private val queueStore = MeshQueueStore(app)
+    val diagnostics = DiagnosticsStore(app)
+    private val transportPrefs = app.getSharedPreferences("phonemesh_transports", Context.MODE_PRIVATE)
     private val listeners = CopyOnWriteArrayList<(PhoneMeshEvent) -> Unit>()
     private lateinit var router: HopRouter
     private lateinit var transportManager: PhoneMeshTransportManager
@@ -70,7 +74,8 @@ class PhoneMeshRuntime private constructor(context: Context) {
             onLocalPacket = ::handleIncomingPacket,
             onReceiveResult = { transportId, result -> emit(PhoneMeshEvent.Status("$transportId • ${result.status}")) },
             onTransportError = { transportId, error -> emit(PhoneMeshEvent.Status("$transportId error • ${error.message ?: error.javaClass.simpleName}")) },
-            onRelayDeferred = ::queueDeferredRelay
+            onRelayDeferred = ::queueDeferredRelay,
+            onDiagnosticEvent = diagnostics::append
         )
         transportManager = PhoneMeshTransportManager(router)
         queueDispatcher = MeshQueueDispatcher(queueStore, router)
@@ -83,37 +88,45 @@ class PhoneMeshRuntime private constructor(context: Context) {
     fun startTransports() {
         queueDispatcher.start()
         val required = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val nearbyEnabled = isTransportEnabled("google-nearby")
+        val awareEnabled = isTransportEnabled("android-wifi-aware")
+        if (nearbyEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             required += Manifest.permission.BLUETOOTH_SCAN
             required += Manifest.permission.BLUETOOTH_ADVERTISE
             required += Manifest.permission.BLUETOOTH_CONNECT
         }
-        if (Build.VERSION.SDK_INT <= 32) required += Manifest.permission.ACCESS_FINE_LOCATION
-        if (Build.VERSION.SDK_INT >= 33) required += Manifest.permission.NEARBY_WIFI_DEVICES
+        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT <= 32) required += Manifest.permission.ACCESS_FINE_LOCATION
+        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT >= 33) required += Manifest.permission.NEARBY_WIFI_DEVICES
         val missing = required.distinct().filter { app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) {
             emit(PhoneMeshEvent.Status("Waiting for nearby-device permissions"))
             return
         }
-        try {
-            if (transportManager.activeTransportIds().none { it == "google-nearby" }) {
-                transportManager.attach(NearbyConnectionsTransport(app, onPeerConnected = { sendContactIntroduction() }))
-            }
-            emit(PhoneMeshEvent.Status("Google Nearby Connections active • discovering nearby phones"))
-        } catch (error: Exception) {
-            emit(PhoneMeshEvent.Status("Nearby could not start • ${error.message}"))
-        }
-        if (app.packageManager.hasSystemFeature("android.hardware.wifi.aware")) {
+        if (nearbyEnabled) {
             try {
+                if (transportManager.activeTransportIds().none { it == "google-nearby" }) {
+                    transportManager.attach(NearbyConnectionsTransport(app, onPeerConnected = { sendContactIntroduction() }))
+                }
+                emit(PhoneMeshEvent.Status("Google Nearby Connections active • discovering nearby phones"))
+            } catch (error: Exception) {
+                emit(PhoneMeshEvent.Status("Nearby could not start • ${error.message}"))
+            }
+        } else emit(PhoneMeshEvent.Status("Google Nearby Connections disabled for this test run"))
+
+        if (awareEnabled) {
+            if (!app.packageManager.hasSystemFeature("android.hardware.wifi.aware")) {
+                emit(PhoneMeshEvent.Status("This device does not support Wi-Fi Aware"))
+            } else try {
                 if (transportManager.activeTransportIds().none { it == "android-wifi-aware" }) {
                     transportManager.attach(WifiAwareTransport(app, localNodeHash = identity.nodeHash()))
                 }
+                emit(PhoneMeshEvent.Status("Wi-Fi Aware discovery/data path enabled"))
             } catch (error: Exception) {
                 emit(PhoneMeshEvent.Status("Wi-Fi Aware unavailable • ${error.message}"))
             }
-        }
+        } else emit(PhoneMeshEvent.Status("Wi-Fi Aware disabled for this test run"))
         transportsStarted = transportManager.activeTransportIds().isNotEmpty()
-        if (transportsStarted) startHeartbeat()
+        if (transportsStarted) startHeartbeat() else stopHeartbeat()
     }
 
     private fun startHeartbeat() {
@@ -129,6 +142,28 @@ class PhoneMeshRuntime private constructor(context: Context) {
 
     private fun newHeartbeatExecutor(): ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "PhoneMesh-heartbeat").apply { isDaemon = true } }
+
+    fun isTransportEnabled(transportId: String): Boolean = transportPrefs.getBoolean(transportId, true)
+
+    fun activeTransportIds(): List<String> = transportManager.activeTransportIds()
+
+    fun setTransportEnabled(transportId: String, enabled: Boolean) {
+        require(transportId == "google-nearby" || transportId == "android-wifi-aware")
+        transportPrefs.edit().putBoolean(transportId, enabled).apply()
+        if (!enabled) {
+            transportManager.detach(transportId)
+            transportsStarted = transportManager.activeTransportIds().isNotEmpty()
+            if (transportsStarted) startHeartbeat() else stopHeartbeat()
+            emit(PhoneMeshEvent.Status("$transportId disabled"))
+        } else {
+            startTransports()
+        }
+    }
+
+    fun newDiagnosticRun(): String = diagnostics.newRun()
+    fun exportDiagnostics(): String = diagnostics.exportText()
+    fun diagnosticCount(): Int = diagnostics.count()
+    fun pendingQueueCount(): Int = queueDispatcher.pendingCount()
 
     fun sendContactIntroduction() {
         val artifact = CryptoEngine.createContactArtifact(alias, identity)
@@ -243,18 +278,30 @@ class PhoneMeshRuntime private constructor(context: Context) {
         Handler(Looper.getMainLooper()).postDelayed({ tone.release() }, 300)
     }
 
-    private fun emit(event: PhoneMeshEvent) { listeners.forEach { listener -> runCatching { listener(event) } } }
+    private fun emit(event: PhoneMeshEvent) {
+        if (event is PhoneMeshEvent.Status) {
+            val emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            runCatching { diagnostics.append(PacketDiagnostic(System.currentTimeMillis(), System.nanoTime(),
+                "status", null, null, null, null, 0, 0, null, event.message, emptyHash)) }
+        }
+        listeners.forEach { listener -> runCatching { listener(event) } }
+    }
 
-    fun stop() {
-        transportManager.close()
-        transportsStarted = false
+    private fun stopHeartbeat() {
         heartbeatTask?.cancel(true)
         heartbeatTask = null
+    }
+
+    fun stop() {
+        transportManager.stop()
+        transportsStarted = false
+        stopHeartbeat()
         heartbeatExecutor.shutdownNow()
         queueDispatcher.close()
         queueStore.close()
         contacts.close()
         voiceStore.close()
+        diagnostics.close()
     }
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }

@@ -21,7 +21,8 @@ feature/complete-phone-mesh — PR #11. This is active implementation work, not 
 - First-run tutorial, Venice Sand / Boardwalk Dusk / Pacific Sage themes, custom accent color, and an Android Home launcher intent.
 - Foreground service owns the mesh runtime and durable queue so the Activity can close without intentionally shutting down relaying.
 - Google Nearby Connections byte transport.
-- Wi-Fi Aware discovery/follow-up plus an in-band IPv6 TCP data-path implementation for voice-sized packets. The Wi-Fi Aware path uses an open link protected by PhoneMesh end-to-end encryption.
+- Wi-Fi Aware discovery/follow-up plus an IPv6 TCP data path for voice-sized packets. Voice/SOS payloads remain end-to-end encrypted.
+- Diagnostics / world-test panel: independently enable/disable each transport, inspect node/run IDs and queue depth, and export payload-free packet logs with SHA-256 hashes and per-destination budget-charge events.
 
 ## Build
 
@@ -31,17 +32,10 @@ From android-launcher/:
     gradle lintDebug
     gradle assembleDebug
 
-CI has passed unit tests and lint on the foreground-service branch; APK assembly is still running. The new Wi-Fi Aware data-path source requires its own CI run. Unit tests, lint, and APK assembly do not establish real radio delivery. The TX budget counts PhoneMesh packet bytes per destination copy; it does not measure hidden SDK, link-layer, or radio retransmission overhead.
+Earlier source heads passed unit tests, lint, and APK assembly. The latest diagnostics and Wi-Fi Aware data-path changes require CI on the current head. Build success does not establish real radio delivery. The TX budget counts PhoneMesh packet bytes per destination copy; it does not measure hidden SDK, link-layer, or radio retransmission overhead.
 
-## Still required before calling the app complete
+## Physical acceptance
 
-- CI must pass on the latest branch head.
-- Physical two-phone voice delivery over Nearby Connections.
-- Independent physical Wi-Fi Aware data-path test.
-- Three-phone A-to-B-to-C relay test with the direct A-to-C path disabled.
-- Radio interruption, restart, queue persistence, retry, expiry, and 32 KiB/20-second traffic-budget tests on real devices.
-- Verify foreground service start/stop behavior, notification permission behavior, Android background restrictions, battery use, and process restart on physical phones.
-- Key rotation/recovery and independent security review.
-- Full SOS safety validation. The 911 action only opens the Android dialer; PhoneMesh does not dispatch to emergency services.
+WORLD_TEST_PLAN.md contains the two-phone Nearby voice test, isolated Wi-Fi Aware voice test, three-phone A-to-B-to-C relay test, 32 KiB/20-second budget test, restart/retry tests, and private SOS test. All physical tests remain NOT RUN until performed on actual phones and evidence logs are attached.
 
-See PRODUCT_REQUIREMENTS.md for the acceptance checklist and the distinction between source implementation and verified real-world behavior.
+Remaining: physical radio tests, independent security review, and key rotation/recovery. The 911 action only opens the Android dialer; PhoneMesh does not dispatch to emergency services.
