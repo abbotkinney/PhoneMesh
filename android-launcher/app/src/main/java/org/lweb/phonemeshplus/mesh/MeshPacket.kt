@@ -46,7 +46,7 @@ class MeshPacket(
     init {
         require(ttl in 1..255) { "TTL must be 1..255" }
         require(hopCount in 0..255) { "Hop count must be 0..255" }
-        require(payloadBytes.size <= MAX_PAYLOAD_BYTES) { "Payload exceeds 16-bit length" }
+        require(payloadBytes.size <= MAX_PAYLOAD_BYTES) { "Complete PhoneMesh packet exceeds 32 KiB" }
         require(flags in 0..255) { "Flags must be an unsigned byte" }
     }
 
@@ -64,7 +64,8 @@ class MeshPacket(
 
     companion object {
         const val HEADER_SIZE = 16
-        const val MAX_PAYLOAD_BYTES = 0xFFFF
+        const val MAX_PACKET_BYTES = 32 * 1024
+        const val MAX_PAYLOAD_BYTES = MAX_PACKET_BYTES - HEADER_SIZE
         private val random = SecureRandom()
 
         fun create(
@@ -104,6 +105,7 @@ object MeshPacketCodec {
 
     fun decode(raw: ByteArray): MeshPacket {
         require(raw.size >= MeshPacket.HEADER_SIZE) { "Packet shorter than 16-byte preamble" }
+        require(raw.size <= MeshPacket.MAX_PACKET_BYTES) { "Complete PhoneMesh packet exceeds 32 KiB" }
         val input = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
 
         require((input.get().toInt() and 0xFF) == MAGIC_0 &&

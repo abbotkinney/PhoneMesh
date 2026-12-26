@@ -143,7 +143,14 @@ class HopRouter(
                 null
             }
         }
-        if (admission == ReceiveStatus.DUPLICATE) return ReceiveResult(ReceiveStatus.DUPLICATE)
+        if (admission == ReceiveStatus.DUPLICATE) {
+            if (packet.ttl > 1 && packet.hopCount < 255) {
+                try { onRelayDeferred(packet.forwardedCopy()) } catch (error: Exception) {
+                    onTransportError("relay-queue", error)
+                }
+            }
+            return ReceiveResult(ReceiveStatus.DUPLICATE)
+        }
         try { onLocalPacket(packet) } catch (error: Exception) {
             synchronized(seenLock) { if (seen[packet.packetId] == false) seen.remove(packet.packetId) }
             return ReceiveResult(ReceiveStatus.LOCAL_DELIVERY_FAILED, error = error.message ?: error.javaClass.simpleName)

@@ -99,6 +99,25 @@ class HopRouterTest {
     }
 
     @Test
+    fun duplicatePacketRequestsStoreForwardRetryWithoutRedelivery() {
+        val deferred = mutableListOf<MeshPacket>()
+        val router = HopRouter(
+            onLocalPacket = {},
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> },
+            onRelayDeferred = deferred::add
+        )
+        val udp = FakeTransport("udp")
+        router.attach(udp)
+        val packet = MeshPacket(5, 0, PacketType.OPUS_VOICE, 812L, byteArrayOf(1, 2))
+        assertEquals(HopRouter.ReceiveStatus.RELAYED, router.receive(packet.encode()).status)
+        assertEquals(HopRouter.ReceiveStatus.DUPLICATE, router.receive(packet.encode()).status)
+        assertEquals(1, deferred.size)
+        assertEquals(4, deferred.single().ttl)
+        assertEquals(1, deferred.single().hopCount)
+    }
+
+    @Test
     fun ttlOneIsDeliveredButNotRelayed() {
         val router = router()
         val udp = FakeTransport("udp")
