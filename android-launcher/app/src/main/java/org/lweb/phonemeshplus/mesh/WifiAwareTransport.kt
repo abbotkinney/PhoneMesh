@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Carries opaque PhoneMesh bytes directly through Android's NAN discovery
  * message API. Android documents these messages as lightweight, potentially
  * lossy/out-of-order/duplicated, and limited to about 255 bytes. This adapter
- * is therefore for small mesh packets/control traffic, not voice or bulk data.
- * It does not establish a Wi-Fi Aware data path/socket.
+ * is for small mesh packets/control traffic, not voice or bulk data. It does
+ * not establish a Wi-Fi Aware data path/socket.
  */
 class WifiAwareTransport(
     context: Context,
@@ -118,9 +118,11 @@ class WifiAwareTransport(
                 }
 
                 override fun onMessageReceived(peerHandle: PeerHandle, message: ByteArray) {
-                    peers[peerHandle] = publishSession ?: return
+                    publishSession?.let { peers[peerHandle] = it }
                     deliver(message)
                 }
+
+                override fun onMessageSendSucceeded(peerHandle: PeerHandle, messageId: Int) = Unit
 
                 override fun onMessageSendFailed(peerHandle: PeerHandle, messageId: Int) {
                     reportError(IllegalStateException("Wi-Fi Aware publish message failed: $messageId"))
@@ -131,8 +133,9 @@ class WifiAwareTransport(
                 }
 
                 override fun onSessionTerminated() {
+                    val old = publishSession
                     publishSession = null
-                    peers.entries.removeIf { it.value === publishSession }
+                    if (old != null) peers.entries.removeIf { it.value === old }
                 }
             },
             null
@@ -164,6 +167,8 @@ class WifiAwareTransport(
                     deliver(message)
                 }
 
+                override fun onMessageSendSucceeded(peerHandle: PeerHandle, messageId: Int) = Unit
+
                 override fun onMessageSendFailed(peerHandle: PeerHandle, messageId: Int) {
                     reportError(IllegalStateException("Wi-Fi Aware subscribe message failed: $messageId"))
                 }
@@ -175,7 +180,7 @@ class WifiAwareTransport(
                 override fun onSessionTerminated() {
                     val old = subscribeSession
                     subscribeSession = null
-                    peers.entries.removeIf { it.value === old }
+                    if (old != null) peers.entries.removeIf { it.value === old }
                 }
             },
             null
