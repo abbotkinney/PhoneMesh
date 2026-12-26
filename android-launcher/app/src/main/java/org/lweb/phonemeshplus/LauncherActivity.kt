@@ -12,6 +12,8 @@ import android.graphics.Color
 import android.graphics.BitmapFactory
 import android.content.res.ColorStateList
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.widget.Button
 import android.widget.CheckBox
@@ -49,6 +51,8 @@ class LauncherActivity : Activity() {
     private val sendExecutor = Executors.newSingleThreadExecutor()
     private val runtimeListener: (PhoneMeshEvent) -> Unit = { onRuntimeEvent(it) }
     private var recording = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var recordingTimeout: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -166,31 +170,15 @@ class LauncherActivity : Activity() {
                         recording = true
                         text = "Tap to send voice note"
                         status.text = "Recording • tap again to finish and send"
+                        recordingTimeout = Runnable { finishVoiceRecording(this) }
+                        mainHandler.postDelayed(recordingTimeout!!, 14_500L)
                     } catch (error: Exception) {
                         recording = false
                         text = "Tap to record voice note"
                         status.text = "Microphone could not start • ${error.message}"
                     }
                 } else {
-                    recording = false
-                    text = "Tap to record voice note"
-                    try {
-                        val note = recorder.stop()
-                        val recipients = selectedRecipients.toSet()
-                        status.text = "Preparing encrypted voice note…"
-                        sendExecutor.execute {
-                            try {
-                                val queued = runtime.sendVoice(note, recipients)
-                                runOnUiThread {
-                                    status.text = if (queued > 0) "Voice note queued for $queued contact(s)" else "No selected trusted recipients; voice note was not sent."
-                                }
-                            } catch (error: Exception) {
-                                runOnUiThread { status.text = "Voice note not queued • ${error.message}" }
-                            }
-                        }
-                    } catch (error: Exception) {
-                        status.text = "Voice note could not be finalized • ${error.message}"
-                    }
+                    finishVoiceRecording(this)
                 }
             }
         }
@@ -206,6 +194,31 @@ class LauncherActivity : Activity() {
         })
     }
  
+    private fun finishVoiceRecording(button: Button) {
+        if (!recording) return
+        recording = false
+        recordingTimeout?.let(mainHandler::removeCallbacks)
+        recordingTimeout = null
+        button.text = "Tap to record voice note"
+        try {
+            val note = recorder.stop()
+            val recipients = selectedRecipients.toSet()
+            status.text = "Preparing encrypted voice note…"
+            sendExecutor.execute {
+                try {
+                    val queued = runtime.sendVoice(note, recipients)
+                    runOnUiThread {
+                        status.text = if (queued > 0) "Voice note queued for $queued contact(s)" else "No selected trusted recipients; voice note was not sent."
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread { status.text = "Voice note not queued • ${error.message}" }
+                }
+            }
+        } catch (error: Exception) {
+            status.text = "Voice note could not be finalized • ${error.message}"
+        }
+    }
+
     private fun showDiagnostics() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -319,8 +332,8 @@ class LauncherActivity : Activity() {
 
     private fun showTutorialStep(step: Int) {
         val pages = arrayOf(
-            "Create your contact card with Share contact QR, or meet another PhoneMesh phone nearby. Your identity and routing hash are initialized automatically.",
-            "Approve a nearby contact only after comparing the safety code. Select trusted contacts, then hold the voice button to record an encrypted note.",
+            "Share your QR image or choose another person's QR image with Add QR. Pair nearby is available when both phones are close and mesh permissions are enabled.",
+            "Add a contact by choosing their QR image or pairing nearby, then compare the safety code and approve them. Select the contact, tap Record, then tap Send.",
             "Phones relay packets automatically. Received notes appear in the seven-day voicemail box. SOS is private to selected contacts; use the 911 dialer for emergency services."
         )
         AlertDialog.Builder(this)
@@ -572,6 +585,8 @@ class LauncherActivity : Activity() {
     }
 
     override fun onDestroy() {
+        recordingTimeout?.let(mainHandler::removeCallbacks)
+        recordingTimeout = null
         if (recording) recorder.cancel()
         if (::player.isInitialized) player.close()
         sendExecutor.shutdownNow()
