@@ -70,6 +70,8 @@ class NearbyConnectionsTransport(
         ).addOnFailureListener(::reportError)
     }
 
+    fun connectedPeerCount(): Int = connectedEndpoints.size
+
     /** Accept only after the user has compared the Nearby authentication token. */
     fun acceptConnection(endpointId: String) {
         check(started) { "Nearby Connections transport is not started" }
