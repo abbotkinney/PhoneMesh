@@ -49,8 +49,8 @@ class UdpLanTransport(
                     onRawPacketReceived(datagram.data.copyOfRange(
                         datagram.offset, datagram.offset + datagram.length
                     ))
-                } catch (_: SocketException) {
-                    if (running.get()) throw
+                } catch (error: SocketException) {
+                    if (running.get()) throw error
                 }
             }
         }, "PhoneMesh-UDP-$transportId").apply {
