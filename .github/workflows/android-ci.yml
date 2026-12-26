@@ -2,7 +2,7 @@ name: PhoneMesh Android CI
 
 on:
   push:
-    branches: [main, "feat/native-pm-hop-router", "fix/native-pm-router-hardening"]
+    branches: [main, "feat/native-pm-hop-router", "fix/native-pm-router-hardening", "feature/native-nearby-connections"]
   pull_request:
     branches: [main]
 
@@ -37,3 +37,13 @@ jobs:
           fi
       - name: Assemble debug APK
         run: gradle -p android-launcher assembleDebug
+      - name: Record debug APK SHA-256
+        run: sha256sum android-launcher/app/build/outputs/apk/debug/app-debug.apk > android-launcher/app/build/outputs/apk/debug/app-debug.apk.sha256
+      - name: Upload installable debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonemeshplus-debug-apk
+          path: |
+            android-launcher/app/build/outputs/apk/debug/app-debug.apk
+            android-launcher/app/build/outputs/apk/debug/app-debug.apk.sha256
+          retention-days: 14
