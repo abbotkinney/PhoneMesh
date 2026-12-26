@@ -135,8 +135,13 @@ class HopRouter(
 
         for (transport in egress) {
             try {
-                transport.send(relayBytes.copyOf())
-                relayed += transport.transportId
+                val sendResult = transport.send(relayBytes.copyOf())
+                if (sendResult.successfulDestinations > 0) {
+                    relayed += transport.transportId
+                }
+                sendResult.failedDestinations.forEach { (destination, message) ->
+                    failed["${transport.transportId}@$destination"] = message
+                }
             } catch (error: Exception) {
                 failed[transport.transportId] =
                     error.message ?: error.javaClass.simpleName

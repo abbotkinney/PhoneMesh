@@ -112,7 +112,7 @@ class UdpLanTransport(
         }
     }
 
-    override fun send(rawPacket: ByteArray) {
+    override fun send(rawPacket: ByteArray): TransportSendResult {
         require(rawPacket.size in MeshPacket.HEADER_SIZE..maxDatagramBytes)
         val packetSnapshot = rawPacket.copyOf()
         val datagramSocket = checkNotNull(socket) { "UDP transport is not started" }
@@ -120,23 +120,17 @@ class UdpLanTransport(
         val peers = destinations
         check(peers.isNotEmpty()) { "No UDP peers configured" }
 
-        val failures = mutableListOf<Pair<InetSocketAddress, Exception>>()
+        var successes = 0
+        val failures = linkedMapOf<String, String>()
         for (peer in peers) {
             try {
                 datagramSocket.send(DatagramPacket(packetSnapshot, packetSnapshot.size, peer))
+                successes++
             } catch (error: Exception) {
-                failures += peer to error
+                failures[peer.toString()] = error.message ?: error.javaClass.simpleName
             }
         }
-        if (failures.isNotEmpty()) {
-            val summary = IOException(
-                "UDP send failed for ${failures.size} of ${peers.size} configured peers"
-            )
-            failures.forEach { (peer, error) ->
-                summary.addSuppressed(IOException("Peer $peer: ${error.message}", error))
-            }
-            throw summary
-        }
+        return TransportSendResult(successes, failures)
     }
 
     override fun close() {

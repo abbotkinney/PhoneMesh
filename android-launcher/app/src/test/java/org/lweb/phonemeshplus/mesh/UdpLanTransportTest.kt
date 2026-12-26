@@ -2,6 +2,7 @@ package org.lweb.phonemeshplus.mesh
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -43,8 +44,10 @@ class UdpLanTransportTest {
                 onTransportError = { errors += it }
             )
             val raw = MeshPacket(3, 1, PacketType.TEXT, 123L, byteArrayOf(4, 5, 6)).encode()
-            sender.send(raw)
+            val sendResult = sender.send(raw)
 
+            assertEquals(1, sendResult.successfulDestinations)
+            assertTrue(sendResult.failedDestinations.isEmpty())
             assertTrue(receivedLatch.await(2, TimeUnit.SECONDS))
             assertArrayEquals(raw, received.get())
             assertTrue(errors.isEmpty())

@@ -30,8 +30,9 @@ class HopRouterTest {
             errorCallback = onTransportError
         }
 
-        override fun send(rawPacket: ByteArray) {
+        override fun send(rawPacket: ByteArray): TransportSendResult {
             sent += rawPacket.copyOf()
+            return TransportSendResult(1)
         }
 
         override fun close() {
@@ -116,7 +117,7 @@ class HopRouterTest {
         val delivered = mutableListOf<MeshPacket>()
         val router = router(delivered)
         val failed = object : FakeTransport("failed") {
-            override fun send(rawPacket: ByteArray) { throw IllegalStateException("radio unavailable") }
+            override fun send(rawPacket: ByteArray): TransportSendResult { throw IllegalStateException("radio unavailable") }
         }
         val working = FakeTransport("working")
         router.attach(failed)
@@ -137,7 +138,7 @@ class HopRouterTest {
     fun allEgressFailuresAreVisible() {
         val router = router()
         val failed = object : FakeTransport("failed") {
-            override fun send(rawPacket: ByteArray) { throw IllegalStateException("no route") }
+            override fun send(rawPacket: ByteArray): TransportSendResult { throw IllegalStateException("no route") }
         }
         router.attach(failed)
         val result = router.receive(MeshPacket(2, 0, PacketType.TEXT, 9L, byteArrayOf()).encode())
@@ -255,6 +256,25 @@ class HopRouterTest {
             release.countDown()
             pool.shutdownNow()
         }
+    }
+
+
+    @Test
+    fun partialTransportSendReportsSuccessfulAndFailedDestinations() {
+        val router = router()
+        val partial = object : FakeTransport("wifi") {
+            override fun send(rawPacket: ByteArray) =
+                TransportSendResult(1, mapOf("peer-b" to "connection reset"))
+        }
+        router.attach(partial)
+
+        val result = router.receive(
+            MeshPacket(2, 0, PacketType.TEXT, 31L, byteArrayOf()).encode()
+        )
+
+        assertEquals(HopRouter.ReceiveStatus.PARTIALLY_RELAYED, result.status)
+        assertEquals(listOf("wifi"), result.relayedOn)
+        assertEquals("connection reset", result.failedOn["wifi@peer-b"])
     }
 
     @Test
