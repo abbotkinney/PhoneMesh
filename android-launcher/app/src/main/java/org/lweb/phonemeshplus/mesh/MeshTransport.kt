@@ -16,6 +16,7 @@ data class TransportSendResult(
 interface MeshTransport : AutoCloseable {
     val transportId: String
     fun estimateFanout(): Int = 1
+    fun supportsPayloadSize(bytes: Int): Boolean = true
     fun start(onRawPacketReceived: (ByteArray) -> Unit, onTransportError: (Throwable) -> Unit)
     fun send(rawPacket: ByteArray): TransportSendResult
     override fun close()

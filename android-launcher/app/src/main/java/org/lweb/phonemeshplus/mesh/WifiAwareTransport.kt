@@ -35,6 +35,10 @@ class WifiAwareTransport(
 ) : MeshTransport {
     override val transportId: String = "android-wifi-aware"
     override fun estimateFanout(): Int = peers.size
+    override fun supportsPayloadSize(bytes: Int): Boolean {
+        val deviceLimit = manager?.characteristics?.maxServiceSpecificInfoLength ?: MAX_MESSAGE_BYTES
+        return bytes in MeshPacket.HEADER_SIZE..minOf(MAX_MESSAGE_BYTES, deviceLimit)
+    }
 
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(WifiAwareManager::class.java)

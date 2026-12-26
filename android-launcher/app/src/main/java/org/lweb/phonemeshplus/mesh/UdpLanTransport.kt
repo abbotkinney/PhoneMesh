@@ -27,6 +27,7 @@ class UdpLanTransport(
         get() = running.get()
 
     override fun estimateFanout(): Int = destinations.size
+    override fun supportsPayloadSize(bytes: Int): Boolean = bytes in MeshPacket.HEADER_SIZE..maxDatagramBytes
 
     init {
         require(transportId.isNotBlank())

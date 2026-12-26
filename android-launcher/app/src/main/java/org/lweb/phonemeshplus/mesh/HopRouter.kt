@@ -66,6 +66,10 @@ class HopRouter(
         val raw = packet.encode()
         for (transport in egress) {
             try {
+                if (!transport.supportsPayloadSize(raw.size)) {
+                    failed[transport.transportId] = "Payload exceeds transport limit"
+                    continue
+                }
                 val fanout = transport.estimateFanout().coerceAtLeast(0)
                 if (fanout > 0) trafficBudget.acquire(raw.size.toLong() * fanout)
                 val result = transport.send(raw.copyOf())
@@ -111,6 +115,10 @@ class HopRouter(
         val failed = linkedMapOf<String, String>()
         for (transport in egress) {
             try {
+                if (!transport.supportsPayloadSize(relayBytes.size)) {
+                    failed[transport.transportId] = "Payload exceeds transport limit"
+                    continue
+                }
                 val fanout = transport.estimateFanout().coerceAtLeast(0)
                 if (fanout > 0) trafficBudget.acquire(relayBytes.size.toLong() * fanout)
                 val result = transport.send(relayBytes.copyOf())

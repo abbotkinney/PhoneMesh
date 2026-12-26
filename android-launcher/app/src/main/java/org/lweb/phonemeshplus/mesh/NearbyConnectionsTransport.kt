@@ -32,6 +32,8 @@ class NearbyConnectionsTransport(
 ) : MeshTransport {
     override val transportId: String = "google-nearby"
     override fun estimateFanout(): Int = endpoints.size
+    override fun supportsPayloadSize(bytes: Int): Boolean =
+        bytes in MeshPacket.HEADER_SIZE..minOf(32 * 1024, ConnectionsClient.MAX_BYTES_DATA_SIZE)
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
     private val running = AtomicBoolean(false)
