@@ -86,14 +86,18 @@ class WifiAwareTransport(
 
         val messageId = messageIds.getAndIncrement()
         val snapshot = rawPacket.copyOf()
+        var accepted = 0
+        val failed = linkedMapOf<String, String>()
         destinations.forEach { (peer, session) ->
             try {
                 session.sendMessage(peer, messageId, snapshot.copyOf())
+                accepted++
             } catch (error: RuntimeException) {
+                failed[peer.hashCode().toString()] = error.message ?: error.javaClass.simpleName
                 reportError(error)
             }
         }
-        return TransportSendResult(acceptedDestinations = destinations.size)
+        return TransportSendResult(acceptedDestinations = accepted, failedDestinations = failed)
     }
 
     override fun close() {
