@@ -532,7 +532,13 @@ class LauncherActivity : Activity() {
             val hoursLeft = ((note.createdAtMs + VoiceNoteStore.RETENTION_MS - System.currentTimeMillis()).coerceAtLeast(0) / 3_600_000L)
             row.addView(TextView(this).apply { text = "${note.durationMs / 1000}s • ${note.hops} hops • ${hoursLeft}h left"; textSize = 13f },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(Button(this).apply { text = "Play"; setOnClickListener { player.play(note.oggOpus) } })
+            row.addView(Button(this).apply {
+                text = "Play"
+                setOnClickListener {
+                    runCatching { player.play(note.oggOpus) }
+                        .onFailure { status.text = "Voice note could not play • ${it.message}" }
+                }
+            })
             row.addView(Button(this).apply { text = "Delete"; setOnClickListener { runtime.deleteVoicemail(note.id); refreshVoicemail() } })
             voicemailList.addView(row)
         }
@@ -551,7 +557,7 @@ class LauncherActivity : Activity() {
             permissions += Manifest.permission.BLUETOOTH_ADVERTISE
             permissions += Manifest.permission.BLUETOOTH_CONNECT
         }
-        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT <= 32) permissions += Manifest.permission.ACCESS_FINE_LOCATION
+        if ((awareEnabled && Build.VERSION.SDK_INT <= 32) || (nearbyEnabled && Build.VERSION.SDK_INT <= 30)) permissions += Manifest.permission.ACCESS_FINE_LOCATION
         if (awareEnabled && Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.NEARBY_WIFI_DEVICES
         return permissions.distinct().toTypedArray()
     }
