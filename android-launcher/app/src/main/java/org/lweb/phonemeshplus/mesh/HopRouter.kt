@@ -200,6 +200,7 @@ class HopRouter(
             failed.isNotEmpty() -> ReceiveStatus.RELAY_FAILED
             else -> ReceiveStatus.DELIVERED
         }
+        if (relayed.isEmpty() && failed.isEmpty()) return ReceiveResult(ReceiveStatus.DELIVERED)
         if (relayed.isEmpty()) return ReceiveResult(ReceiveStatus.RELAY_FAILED, failedOn = failed, error = "No egress transport accepted the relay")
         return ReceiveResult(status, relayedOn = relayed, failedOn = failed)
     }
