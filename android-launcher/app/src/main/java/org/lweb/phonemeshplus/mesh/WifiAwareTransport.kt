@@ -126,9 +126,9 @@ class WifiAwareTransport(
                     deliver(message)
                 }
 
-                override fun onMessageSendSucceeded(peerHandle: PeerHandle, messageId: Int) = Unit
+                override fun onMessageSendSucceeded(messageId: Int) = Unit
 
-                override fun onMessageSendFailed(peerHandle: PeerHandle, messageId: Int) {
+                override fun onMessageSendFailed(messageId: Int) {
                     reportError(IllegalStateException("Wi-Fi Aware publish message failed: $messageId"))
                 }
 
@@ -171,9 +171,9 @@ class WifiAwareTransport(
                     deliver(message)
                 }
 
-                override fun onMessageSendSucceeded(peerHandle: PeerHandle, messageId: Int) = Unit
+                override fun onMessageSendSucceeded(messageId: Int) = Unit
 
-                override fun onMessageSendFailed(peerHandle: PeerHandle, messageId: Int) {
+                override fun onMessageSendFailed(messageId: Int) {
                     reportError(IllegalStateException("Wi-Fi Aware subscribe message failed: $messageId"))
                 }
 
