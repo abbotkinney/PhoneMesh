@@ -7,6 +7,7 @@ import java.security.SecureRandom
 enum class PacketType(val wireValue: Int) {
     TEXT(0x01),
     OPUS_VOICE(0x02),
+    CONTACT_INTRO(0x03),
     SOS(0xFF);
 
     companion object {

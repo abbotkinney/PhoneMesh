@@ -28,7 +28,8 @@ class NearbyConnectionsTransport(
     context: Context,
     private val serviceId: String = context.packageName,
     private val endpointName: String = android.os.Build.MODEL ?: "PhoneMesh device",
-    private val strategy: Strategy = Strategy.P2P_CLUSTER
+    private val strategy: Strategy = Strategy.P2P_CLUSTER,
+    private val onPeerConnected: (() -> Unit)? = null
 ) : MeshTransport {
     override val transportId: String = "google-nearby"
     override fun estimateFanout(): Int = endpoints.size
@@ -127,6 +128,7 @@ class NearbyConnectionsTransport(
             if (!running.get()) return
             if (result.status.isSuccess) {
                 endpoints.add(endpointId)
+                onPeerConnected?.invoke()
             } else {
                 endpoints.remove(endpointId)
                 reportError(IllegalStateException("Nearby connection failed: ${result.status.statusCode}"))

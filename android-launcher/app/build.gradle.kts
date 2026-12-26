@@ -39,6 +39,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.10.0")
     implementation("com.google.android.gms:play-services-nearby:19.5.1")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
 }
