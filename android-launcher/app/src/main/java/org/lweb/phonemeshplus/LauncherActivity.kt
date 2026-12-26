@@ -72,7 +72,10 @@ class LauncherActivity : Activity() {
             permissions += Manifest.permission.BLUETOOTH_SCAN
             permissions += Manifest.permission.BLUETOOTH_ADVERTISE
             permissions += Manifest.permission.BLUETOOTH_CONNECT
-        } else {
+        }
+        if (Build.VERSION.SDK_INT <= 32) {
+            // Wi-Fi Aware discovery on Android 12L and earlier is covered by
+            // fine-location permission; API 33+ uses NEARBY_WIFI_DEVICES.
             permissions += Manifest.permission.ACCESS_FINE_LOCATION
         }
         if (Build.VERSION.SDK_INT >= 33) {
