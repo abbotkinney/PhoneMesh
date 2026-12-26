@@ -45,6 +45,9 @@ class ContactStore(context: Context) : SQLiteOpenHelper(context.applicationConte
         else writableDatabase.insertWithOnConflict("contacts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
+    @Synchronized fun revoke(nodeHash: ByteArray): Int =
+        writableDatabase.delete("contacts", "node_hash = ?", arrayOf(nodeHash.joinToString("") { "%02x".format(it) }))
+
     @Synchronized fun approve(nodeHash: ByteArray): Int =
         writableDatabase.update("contacts", ContentValues().apply { put("trusted", 1) },
             "node_hash = ?", arrayOf(nodeHash.joinToString("") { "%02x".format(it) }))

@@ -76,7 +76,7 @@ class MeshPacketCodecTest {
     @Test
     fun rejectsUnknownTypesAndZeroTtl() {
         val valid = MeshPacket.create(PacketType.TEXT, byteArrayOf()).encode()
-        val badType = valid.copyOf().also { it[4] = 0x05 }
+        val badType = valid.copyOf().also { it[4] = 0x06 }
         val zeroTtl = valid.copyOf().also { it[2] = 0 }
         assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(badType) }
         assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(zeroTtl) }

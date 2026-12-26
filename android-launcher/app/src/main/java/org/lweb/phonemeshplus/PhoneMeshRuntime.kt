@@ -33,6 +33,10 @@ import org.lweb.phonemeshplus.voice.VoiceNoteStore
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 sealed class PhoneMeshEvent {
     data class Status(val message: String) : PhoneMeshEvent()
@@ -54,6 +58,8 @@ class PhoneMeshRuntime private constructor(context: Context) {
     private lateinit var transportManager: PhoneMeshTransportManager
     private lateinit var queueDispatcher: MeshQueueDispatcher
     @Volatile private var transportsStarted = false
+    @Volatile private var heartbeatExecutor: ScheduledExecutorService = newHeartbeatExecutor()
+    @Volatile private var heartbeatTask: ScheduledFuture<*>? = null
 
     init {
         val profile = app.getSharedPreferences("phonemesh_profile", Context.MODE_PRIVATE)
@@ -107,7 +113,22 @@ class PhoneMeshRuntime private constructor(context: Context) {
             }
         }
         transportsStarted = transportManager.activeTransportIds().isNotEmpty()
+        if (transportsStarted) startHeartbeat()
     }
+
+    private fun startHeartbeat() {
+        if (heartbeatExecutor.isShutdown) heartbeatExecutor = newHeartbeatExecutor()
+        if (heartbeatTask?.isCancelled != false && heartbeatTask?.isDone != false) {
+            heartbeatTask = heartbeatExecutor.scheduleAtFixedRate({
+                if (transportsStarted) runCatching {
+                    router.sendLocal(MeshPacket.create(PacketType.HEARTBEAT, byteArrayOf(), ttl = 1))
+                }
+            }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun newHeartbeatExecutor(): ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "PhoneMesh-heartbeat").apply { isDaemon = true } }
 
     fun sendContactIntroduction() {
         val artifact = CryptoEngine.createContactArtifact(alias, identity)
@@ -227,6 +248,9 @@ class PhoneMeshRuntime private constructor(context: Context) {
     fun stop() {
         transportManager.close()
         transportsStarted = false
+        heartbeatTask?.cancel(true)
+        heartbeatTask = null
+        heartbeatExecutor.shutdownNow()
         queueDispatcher.close()
         queueStore.close()
         contacts.close()
@@ -236,6 +260,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 
     companion object {
+        private const val HEARTBEAT_INTERVAL_MS = 30_000L
         @Volatile private var instance: PhoneMeshRuntime? = null
         fun get(context: Context): PhoneMeshRuntime =
             instance ?: synchronized(this) {

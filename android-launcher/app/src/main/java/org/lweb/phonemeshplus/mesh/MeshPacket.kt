@@ -9,6 +9,7 @@ enum class PacketType(val wireValue: Int) {
     OPUS_VOICE(0x02),
     CONTACT_INTRO(0x03),
     DELIVERY_ACK(0x04),
+    HEARTBEAT(0x05),
     SOS(0xFF);
 
     companion object {

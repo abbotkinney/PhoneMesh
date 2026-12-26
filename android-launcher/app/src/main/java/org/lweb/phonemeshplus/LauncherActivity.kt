@@ -339,6 +339,7 @@ class LauncherActivity : Activity() {
             return
         }
         trusted.forEach { contact ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val checkbox = CheckBox(this).apply {
                 text = "${contact.alias} • ${contact.safetyCode}"
                 isChecked = contact.nodeHashHex in selectedRecipients
@@ -346,7 +347,16 @@ class LauncherActivity : Activity() {
                     if (checked) selectedRecipients.add(contact.nodeHashHex) else selectedRecipients.remove(contact.nodeHashHex)
                 }
             }
-            contactList.addView(checkbox)
+            row.addView(checkbox, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(Button(this).apply {
+                text = "Remove"
+                setOnClickListener {
+                    contacts.revoke(contact.nodeHash)
+                    selectedRecipients.remove(contact.nodeHashHex)
+                    refreshContacts()
+                }
+            })
+            contactList.addView(row)
         }
     }
 
