@@ -5,9 +5,11 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
+import org.lweb.phonemeshplus.security.LocalDataCipher
 
 /** Durable local voicemail box with seven-day expiry. */
 class VoiceNoteStore(context: Context) : SQLiteOpenHelper(context.applicationContext, "phonemesh-voice.db", null, 1) {
+    private val localCipher = LocalDataCipher()
     data class StoredNote(val id: UUID, val durationMs: Long, val createdAtMs: Long, val oggOpus: ByteArray, val hops: Int)
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -23,7 +25,7 @@ class VoiceNoteStore(context: Context) : SQLiteOpenHelper(context.applicationCon
         require(hops in 0..255); purgeExpired(nowMs)
         val values = ContentValues().apply {
             put("id", note.id.toString()); put("duration_ms", note.durationMs)
-            put("created_at_ms", nowMs); put("ogg_opus", note.oggOpus); put("hops", hops)
+            put("created_at_ms", nowMs); put("ogg_opus", localCipher.encrypt(note.oggOpus)); put("hops", hops)
         }
         writableDatabase.insertWithOnConflict("voice_notes", null, values, SQLiteDatabase.CONFLICT_IGNORE)
     }
@@ -33,7 +35,13 @@ class VoiceNoteStore(context: Context) : SQLiteOpenHelper(context.applicationCon
         val notes = mutableListOf<StoredNote>()
         readableDatabase.query("voice_notes", arrayOf("id", "duration_ms", "created_at_ms", "ogg_opus", "hops"),
             null, null, null, null, "created_at_ms DESC").use { c ->
-            while (c.moveToNext()) notes += StoredNote(UUID.fromString(c.getString(0)), c.getLong(1), c.getLong(2), c.getBlob(3), c.getInt(4))
+            while (c.moveToNext()) {
+                try {
+                    notes += StoredNote(UUID.fromString(c.getString(0)), c.getLong(1), c.getLong(2), localCipher.decrypt(c.getBlob(3)), c.getInt(4))
+                } catch (_: Exception) {
+                    // A row that cannot authenticate is never exposed as playable audio.
+                }
+            }
         }
         return notes
     }

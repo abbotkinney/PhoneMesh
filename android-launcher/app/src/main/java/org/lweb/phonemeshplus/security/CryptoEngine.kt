@@ -123,6 +123,11 @@ object CryptoEngine {
         return cipher.doFinal(ciphertext)
     }
 
+    fun signDetached(data: ByteArray, privateEncoded: ByteArray): ByteArray = sign(data, privateEncoded)
+
+    fun verifyDetached(data: ByteArray, signature: ByteArray, publicEncoded: ByteArray): Boolean =
+        verify(data, signature, publicEncoded)
+
     private fun sign(data: ByteArray, privateEncoded: ByteArray): ByteArray {
         val key = KeyFactory.getInstance("Ed25519", provider).generatePrivate(PKCS8EncodedKeySpec(privateEncoded))
         return Signature.getInstance("Ed25519", provider).run { initSign(key, random); update(data); sign() }
@@ -140,6 +145,8 @@ object CryptoEngine {
         val salt = MessageDigest.getInstance("SHA-256").digest(senderHash + aad)
         val hkdf = HKDFBytesGenerator(SHA256Digest())
         hkdf.init(HKDFParameters(shared, salt, "PhoneMesh/voice/v1".toByteArray(Charsets.UTF_8)))
-        return ByteArray(32).also(hkdf::generateBytes)
+        val output = ByteArray(32)
+        hkdf.generateBytes(output, 0, output.size)
+        return output
     }
 }

@@ -33,6 +33,15 @@ object SecureVoicePacket {
         return MeshPacket.create(PacketType.OPUS_VOICE, payload, ttl)
     }
 
+    fun messageId(packet: MeshPacket): java.util.UUID {
+        val payload = packet.payload
+        require(packet.type == PacketType.OPUS_VOICE && payload.size >= HEADER_BYTES + SEAL_OVERHEAD)
+        validateHeader(payload)
+        val input = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        input.position(3)
+        return java.util.UUID(input.long, input.long)
+    }
+
     fun senderHash(packet: MeshPacket): ByteArray {
         val payload = packet.payload
         require(packet.type == PacketType.OPUS_VOICE && payload.size >= HEADER_BYTES + SEAL_OVERHEAD)

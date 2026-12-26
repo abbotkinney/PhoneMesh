@@ -7,7 +7,8 @@ class HopRouter(
     private val onReceiveResult: (String, ReceiveResult) -> Unit,
     private val onTransportError: (String, Throwable) -> Unit,
     private val dedupCapacity: Int = DEFAULT_DEDUP_CAPACITY,
-    private val trafficBudget: TrafficBudget = TrafficBudget()
+    private val trafficBudget: TrafficBudget = TrafficBudget(),
+    private val onRelayDeferred: (MeshPacket) -> Unit = {}
 ) {
     enum class ReceiveStatus { DELIVERED, RELAYED, PARTIALLY_RELAYED, RELAY_FAILED, DUPLICATE, INVALID, LOCAL_DELIVERY_FAILED, DEDUP_CAPACITY_EXCEEDED }
     data class ReceiveResult(val status: ReceiveStatus, val relayedOn: List<String> = emptyList(), val failedOn: Map<String, String> = emptyMap(), val error: String? = null)
@@ -61,9 +62,22 @@ class HopRouter(
             }
         }
         if (admissionError != null) return SendResult(error = admissionError)
+        val result = transmit(packet)
+        if (!result.accepted) synchronized(seenLock) {
+            if (seen[packet.packetId] == true) seen.remove(packet.packetId)
+        }
+        return result
+    }
+
+    /** Replays a durably queued packet without changing its packet ID, TTL, or hop count. */
+    fun sendDeferred(packet: MeshPacket): SendResult = transmit(packet)
+
+    private fun transmit(packet: MeshPacket): SendResult {
+        val egress = synchronized(transportsLock) { transports.values.toList() }
+        if (egress.isEmpty()) return SendResult(error = "No transports attached")
+        val raw = packet.encode()
         val sent = mutableListOf<String>()
         val failed = linkedMapOf<String, String>()
-        val raw = packet.encode()
         for (transport in egress) {
             try {
                 if (!transport.supportsPayloadSize(raw.size)) {
@@ -74,12 +88,13 @@ class HopRouter(
                 if (fanout > 0) trafficBudget.acquire(raw.size.toLong() * fanout)
                 val result = transport.send(raw.copyOf())
                 if (result.acceptedDestinations > 0) sent += transport.transportId
-                result.failedDestinations.forEach { (destination, message) -> failed["${transport.transportId}@${destination}"] = message }
+                result.failedDestinations.forEach { (destination, message) ->
+                    failed["${transport.transportId}@${destination}"] = message
+                }
             } catch (error: Exception) {
                 failed[transport.transportId] = error.message ?: error.javaClass.simpleName
             }
         }
-        if (sent.isEmpty()) synchronized(seenLock) { if (seen[packet.packetId] == true) seen.remove(packet.packetId) }
         return SendResult(sentOn = sent, failedOn = failed)
     }
 
@@ -109,7 +124,8 @@ class HopRouter(
         synchronized(seenLock) { if (seen.containsKey(packet.packetId)) seen[packet.packetId] = true }
         if (packet.ttl <= 1 || packet.hopCount == 255) return ReceiveResult(ReceiveStatus.DELIVERED)
 
-        val relayBytes = packet.forwardedCopy().encode()
+        val forwardedPacket = packet.forwardedCopy()
+        val relayBytes = forwardedPacket.encode()
         val egress = synchronized(transportsLock) { transports.values.filter { it.transportId != ingressTransportId } }
         val relayed = mutableListOf<String>()
         val failed = linkedMapOf<String, String>()
@@ -133,6 +149,11 @@ class HopRouter(
             failed.isNotEmpty() && relayed.isNotEmpty() -> ReceiveStatus.PARTIALLY_RELAYED
             failed.isNotEmpty() -> ReceiveStatus.RELAY_FAILED
             else -> ReceiveStatus.DELIVERED
+        }
+        if (relayed.isEmpty()) {
+            try { onRelayDeferred(forwardedPacket) } catch (error: Exception) {
+                onTransportError("relay-queue", error)
+            }
         }
         return ReceiveResult(status, relayedOn = relayed, failedOn = failed)
     }

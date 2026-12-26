@@ -21,6 +21,9 @@ import android.widget.Toast
 import android.media.ToneGenerator
 import android.media.AudioManager
 import org.lweb.phonemeshplus.mesh.HopRouter
+import org.lweb.phonemeshplus.mesh.MeshQueueDispatcher
+import org.lweb.phonemeshplus.mesh.MeshQueueStore
+import org.lweb.phonemeshplus.mesh.QueueKind
 import org.lweb.phonemeshplus.mesh.MeshPacket
 import org.lweb.phonemeshplus.mesh.NearbyConnectionsTransport
 import org.lweb.phonemeshplus.mesh.PacketType
@@ -28,6 +31,7 @@ import org.lweb.phonemeshplus.mesh.PhoneMeshTransportManager
 import org.lweb.phonemeshplus.mesh.WifiAwareTransport
 import org.lweb.phonemeshplus.security.ContactQr
 import org.lweb.phonemeshplus.security.ContactStore
+import org.lweb.phonemeshplus.security.DeliveryAck
 import org.lweb.phonemeshplus.security.CryptoEngine
 import org.lweb.phonemeshplus.security.IdentityKeys
 import org.lweb.phonemeshplus.security.IdentityVault
@@ -51,6 +55,8 @@ class LauncherActivity : Activity() {
     private lateinit var player: OpusVoicePlayer
     private lateinit var voiceStore: VoiceNoteStore
     private lateinit var contacts: ContactStore
+    private lateinit var queueStore: MeshQueueStore
+    private lateinit var queueDispatcher: MeshQueueDispatcher
     private lateinit var identity: IdentityKeys
     private lateinit var alias: String
     private val selectedRecipients = linkedSetOf<String>()
@@ -67,6 +73,7 @@ class LauncherActivity : Activity() {
         player = OpusVoicePlayer(this)
         voiceStore = VoiceNoteStore(this)
         contacts = ContactStore(this)
+        queueStore = MeshQueueStore(this)
 
         router = HopRouter(
             onLocalPacket = { packet -> handleIncomingPacket(packet) },
@@ -75,9 +82,16 @@ class LauncherActivity : Activity() {
             },
             onTransportError = { transportId, error ->
                 runOnUiThread { status.text = "$transportId error • ${error.message ?: error.javaClass.simpleName}" }
+            },
+            onRelayDeferred = { packet ->
+                val messageId = if (packet.type == PacketType.OPUS_VOICE) runCatching { SecureVoicePacket.messageId(packet).toString() }.getOrNull() else null
+                val recipientHash = if (packet.type == PacketType.OPUS_VOICE) runCatching { SecureVoicePacket.recipientHash(packet).joinToString("") { "%02x".format(it) } }.getOrNull() else null
+                queueDispatcher.enqueue(packet, QueueKind.RELAY, messageId, recipientHash)
             }
         )
         transportManager = PhoneMeshTransportManager(router)
+        queueDispatcher = MeshQueueDispatcher(queueStore, router)
+        queueDispatcher.start()
         buildVoiceUi()
         refreshContacts()
         refreshVoicemail()
@@ -144,8 +158,8 @@ class LauncherActivity : Activity() {
                                     recipients.forEach { recipient ->
                                         try {
                                             val packet = SecureVoicePacket.create(note, identity, recipient)
-                                            val result = router.sendLocal(packet)
-                                            if (result.accepted) accepted++ else failures += (result.error ?: result.failedOn.toString())
+                                            queueDispatcher.enqueue(packet, QueueKind.OUTBOUND, note.id.toString(), recipient.nodeHashHex)
+                                            accepted++
                                         } catch (error: Exception) { failures += (error.message ?: error.javaClass.simpleName) }
                                     }
                                     runOnUiThread {
@@ -173,8 +187,10 @@ class LauncherActivity : Activity() {
                 try {
                     val contact = CryptoEngine.verifyContactArtifact(packet.payload)
                     if (!MessageDigest.isEqual(contact.nodeHash, identity.nodeHash())) {
-                        contacts.savePending(contact)
-                        runOnUiThread { promptForNearbyContact(contact) }
+                        if (contacts.find(contact.nodeHash) == null) {
+                            contacts.savePending(contact)
+                            runOnUiThread { promptForNearbyContact(contact) }
+                        }
                     }
                 } catch (error: Exception) {
                     runOnUiThread { status.text = "Rejected invalid contact introduction" }
@@ -189,6 +205,12 @@ class LauncherActivity : Activity() {
                     if (!sender.trusted) return
                     val note = SecureVoicePacket.open(packet, identity, sender) ?: return
                     voiceStore.save(note, packet.hopCount)
+                    queueDispatcher.enqueue(
+                        DeliveryAck.create(note.id, identity, senderHash),
+                        QueueKind.ACK,
+                        note.id.toString(),
+                        senderHash.joinToString("") { "%02x".format(it) }
+                    )
                     runOnUiThread {
                         if (isOffline()) playOfflineChime()
                         refreshVoicemail()
@@ -198,6 +220,13 @@ class LauncherActivity : Activity() {
                     runOnUiThread { status.text = "Rejected invalid or unauthenticated voice note" }
                 }
             }
+            PacketType.DELIVERY_ACK -> {
+                val ack = DeliveryAck.verify(packet, identity, contacts)
+                if (ack != null) {
+                    queueDispatcher.acknowledge(ack.messageId.toString(), ack.senderHash.joinToString("") { "%02x".format(it) })
+                    runOnUiThread { status.text = "Voice note delivery confirmed" }
+                }
+            }
             PacketType.SOS -> runOnUiThread { status.text = "SOS packet received • ${packet.hopCount} hops" }
             else -> Unit
         }
@@ -205,10 +234,8 @@ class LauncherActivity : Activity() {
 
     private fun sendContactIntroduction() {
         val artifact = CryptoEngine.createContactArtifact(alias, identity)
-        val result = router.sendLocal(MeshPacket.create(PacketType.CONTACT_INTRO, artifact, ttl = 4))
-        runOnUiThread {
-            status.text = if (result.accepted) "Signed contact card sent to nearby mesh peers" else "Contact introduction not sent • ${result.error ?: result.failedOn}"
-        }
+        queueDispatcher.enqueue(MeshPacket.create(PacketType.CONTACT_INTRO, artifact, ttl = 4), QueueKind.RELAY)
+        runOnUiThread { status.text = "Signed contact card queued for nearby mesh peers" }
     }
 
     private fun promptForNearbyContact(contact: VerifiedContact) {
@@ -366,6 +393,8 @@ class LauncherActivity : Activity() {
 
     override fun onDestroy() {
         if (recording) recorder.cancel()
+        if (::queueDispatcher.isInitialized) queueDispatcher.close()
+        if (::queueStore.isInitialized) queueStore.close()
         if (::transportManager.isInitialized) transportManager.close()
         if (::player.isInitialized) player.close()
         if (::voiceStore.isInitialized) voiceStore.close()
