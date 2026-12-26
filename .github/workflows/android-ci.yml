@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: phonemesh-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   android-verification:
     runs-on: ubuntu-latest
