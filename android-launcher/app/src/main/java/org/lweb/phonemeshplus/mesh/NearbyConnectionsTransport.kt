@@ -7,7 +7,6 @@ import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
-import com.google.android.gms.nearby.connection.DiscoveryCallback
 import com.google.android.gms.nearby.connection.DiscoveryOptions
 import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
 import com.google.android.gms.nearby.connection.Payload
@@ -89,11 +88,10 @@ class NearbyConnectionsTransport(
         val endpoints = connectedEndpoints.toList()
         check(endpoints.isNotEmpty()) { "No Nearby Connections peers are connected" }
 
-        val payload = Payload.fromBytes(rawPacket.copyOf())
         val failures = linkedMapOf<String, String>()
         var submitted = 0
         for (endpointId in endpoints) {
-            client.sendPayload(endpointId, payload)
+            client.sendPayload(endpointId, Payload.fromBytes(rawPacket.copyOf()))
                 .addOnFailureListener { error ->
                     transportErrorReceiver?.invoke(error)
                 }
