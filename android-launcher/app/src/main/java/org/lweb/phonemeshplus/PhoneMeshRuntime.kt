@@ -217,6 +217,13 @@ class PhoneMeshRuntime private constructor(context: Context) {
         return hash
     }
 
+    fun revokeContact(nodeHash: ByteArray) {
+        val hash = nodeHash.hex()
+        queueStore.cancelForContact(hash)
+        contacts.revoke(nodeHash)
+        emit(PhoneMeshEvent.Status("Contact revoked; pending outbound messages and acknowledgements cancelled"))
+    }
+
     fun addTrustedContact(contact: VerifiedContact) = contacts.saveTrusted(contact)
     fun trustedContacts() = contacts.trustedContacts()
     fun voicemailNotes() = voiceStore.list()

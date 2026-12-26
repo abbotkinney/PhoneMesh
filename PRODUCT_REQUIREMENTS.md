@@ -24,7 +24,7 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Each install creates Ed25519 signing and X25519 exchange keys.
 - Contact artifacts bind alias, public keys, and node hash under an Ed25519 signature.
 - QR and nearby introduction are supported. Nearby introductions remain pending until the user approves after comparing the safety code.
-- Trusted contacts can be removed/revoked locally.
+- Trusted contacts can be removed/revoked locally. Revocation cancels queued outbound messages and ACKs for that contact while preserving opaque relay traffic.
 - Voice and SOS payloads are encrypted per recipient with X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 signatures.
 - Identity private keys and local voicemail audio are encrypted with Android Keystore AES-GCM.
 - Wi-Fi Aware data paths are open at the link layer; PhoneMesh voice/SOS payloads remain end-to-end encrypted at the application layer.

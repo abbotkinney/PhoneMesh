@@ -11,7 +11,7 @@ feature/complete-phone-mesh — PR #11. This is active implementation work, not 
 - Native OGG/Opus recording and playback: mono, 16 kHz, approximately 10 kbps, up to 15 seconds.
 - Per-contact encrypted voice-note packets using X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 sender signatures.
 - Signed contact identity cards, automatic identity initialization, QR join URI, Android deep-link ingestion, nearby contact-card exchange, and safety-code approval.
-- Contact revocation from the contact list.
+- Contact revocation from the contact list; revoking a contact cancels queued outbound messages and acknowledgements while preserving opaque relay traffic.
 - AES-GCM protection for identity private keys and locally stored voicemail audio using Android Keystore.
 - Seven-day voicemail retention, playback, deletion, and an offline-receipt chime when there is no validated network.
 - SQLite store-and-forward queue, retry scheduling, signed final-recipient delivery receipts, 24-hour ordinary queue expiry, and 12-hour SOS queue expiry.

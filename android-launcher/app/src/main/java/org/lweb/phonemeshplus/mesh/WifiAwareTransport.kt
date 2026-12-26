@@ -322,8 +322,8 @@ class WifiAwareTransport(
     }
 
     private fun effectiveFollowupLimit(): Int {
-        val deviceLimit = manager?.characteristics?.maxServiceSpecificInfoLength ?: MAX_FOLLOWUP_BYTES
-        return minOf(MAX_FOLLOWUP_BYTES, deviceLimit)
+        val deviceLimit = manager?.characteristics?.maxServiceSpecificInfoLength ?: 0
+        return if (deviceLimit > 0) minOf(MAX_FOLLOWUP_BYTES, deviceLimit) else MAX_FOLLOWUP_BYTES
     }
 
     private fun hasWifiAwareRuntimePermission(): Boolean {

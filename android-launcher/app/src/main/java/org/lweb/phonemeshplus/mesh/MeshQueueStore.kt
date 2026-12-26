@@ -55,6 +55,11 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(context.applicationCon
             arrayOf<Any>(nextAttemptAtMs, rowId))
     }
     @Synchronized fun remove(rowId: Long): Int = writableDatabase.delete("packet_queue", "row_id = ?", arrayOf(rowId.toString()))
+    /** Cancels local outbound and ACK traffic for a contact that the user has revoked. Relay traffic is preserved. */
+    @Synchronized fun cancelForContact(recipientHash: String): Int =
+        writableDatabase.delete("packet_queue", "recipient_hash = ? AND kind IN (?, ?)",
+            arrayOf(recipientHash, QueueKind.OUTBOUND.name, QueueKind.ACK.name))
+
     @Synchronized fun acknowledge(messageId: String, recipientHash: String): Int =
         writableDatabase.delete("packet_queue", "kind = ? AND message_id = ? AND recipient_hash = ?",
             arrayOf(QueueKind.OUTBOUND.name, messageId, recipientHash))

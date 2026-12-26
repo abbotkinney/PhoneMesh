@@ -439,7 +439,7 @@ class LauncherActivity : Activity() {
             row.addView(Button(this).apply {
                 text = "Remove"
                 setOnClickListener {
-                    contacts.revoke(contact.nodeHash)
+                    runtime.revokeContact(contact.nodeHash)
                     selectedRecipients.remove(contact.nodeHashHex)
                     refreshContacts()
                 }
