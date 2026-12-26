@@ -53,7 +53,8 @@ sealed class PhoneMeshEvent {
 /** Process-wide mesh runtime owned by PhoneMeshService, not by the Activity lifecycle. */
 class PhoneMeshRuntime private constructor(context: Context) {
     private val app = context.applicationContext
-    val identity: IdentityKeys = IdentityVault(app).getOrCreate()
+    @Volatile var identity: IdentityKeys = IdentityVault(app).getOrCreate()
+        private set
     val alias: String
     val contacts = ContactStore(app)
     val voiceStore = VoiceNoteStore(app)
@@ -200,6 +201,14 @@ class PhoneMeshRuntime private constructor(context: Context) {
             queueDispatcher.enqueue(packet, QueueKind.OUTBOUND, id.toString(), recipient.nodeHashHex)
         }
         return recipients.size
+    }
+
+    @Synchronized fun rotateIdentity(): String {
+        identity = IdentityVault(app).rotate()
+        sendContactIntroduction()
+        val hash = identity.nodeHash().hex()
+        emit(PhoneMeshEvent.Status("Identity rotated. Share the new contact QR and ask contacts to approve the new safety code."))
+        return hash
     }
 
     fun addTrustedContact(contact: VerifiedContact) = contacts.saveTrusted(contact)

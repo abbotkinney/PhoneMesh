@@ -38,4 +38,4 @@ Earlier source heads passed unit tests, lint, and APK assembly. The latest diagn
 
 WORLD_TEST_PLAN.md contains the two-phone Nearby voice test, isolated Wi-Fi Aware voice test, three-phone A-to-B-to-C relay test, 32 KiB/20-second budget test, restart/retry tests, and private SOS test. All physical tests remain NOT RUN until performed on actual phones and evidence logs are attached.
 
-Remaining: physical radio tests, independent security review, and key rotation/recovery. The 911 action only opens the Android dialer; PhoneMesh does not dispatch to emergency services.
+Remaining: physical radio tests, remote key-revocation propagation, recovery, and independent security review. Manual local identity rotation is available in Diagnostics. The 911 action only opens the Android dialer; PhoneMesh does not dispatch to emergency services.

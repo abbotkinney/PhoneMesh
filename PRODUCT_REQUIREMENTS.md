@@ -28,7 +28,7 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Voice and SOS payloads are encrypted per recipient with X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 signatures.
 - Identity private keys and local voicemail audio are encrypted with Android Keystore AES-GCM.
 - Wi-Fi Aware data paths are open at the link layer; PhoneMesh voice/SOS payloads remain end-to-end encrypted at the application layer.
-- Key rotation, remote revocation propagation, recovery, and independent security review remain required.
+- Manual local key rotation is implemented. Remote revocation propagation, recovery, and independent security review remain required.
 
 ## Queue and retention
 - Ordinary outbox/relay/ack queue entries expire after 24 hours.

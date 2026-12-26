@@ -58,7 +58,7 @@ class PhoneMeshService : Service() {
         return Notification.Builder(this, SERVICE_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("PhoneMesh is active")
-            .setContentText("Nearby relay and encrypted voicemail are running")
+            .setContentText("Background mesh relay and encrypted voicemail service is running")
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)

@@ -215,6 +215,10 @@ class LauncherActivity : Activity() {
             if (enabled) startTransportsWhenPermitted()
         }
         panel.addView(aware)
+        panel.addView(Button(this).apply {
+            text = "Rotate this phone's identity…"
+            setOnClickListener { confirmIdentityRotation() }
+        })
         panel.addView(TextView(this).apply {
             text = "Active: ${runtime.activeTransportIds().joinToString().ifEmpty { "none" }}\n\nRecent evidence:"
             textSize = 12f
@@ -245,6 +249,27 @@ class LauncherActivity : Activity() {
             .setPositiveButton("Close", null)
             .show()
     }
+
+    private fun confirmIdentityRotation() {
+        AlertDialog.Builder(this)
+            .setTitle("Rotate this phone's identity?")
+            .setMessage("This replaces this phone's signing and encryption keys. Contacts must scan the new QR and approve the new safety code before they can verify new voice notes from this phone. Existing saved voicemail is retained. Rotation does not remotely revoke the old identity on other phones.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Rotate identity") { _, _ ->
+                sendExecutor.execute {
+                    try {
+                        val newHash = runtime.rotateIdentity()
+                        runOnUiThread {
+                            status.text = "New PhoneMesh identity: $newHash"
+                            showMyContactQr()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { status.text = "Identity rotation failed • ${error.message}" }
+                    }
+                }
+            }.show()
+    }
+
 
     private fun showSkinEditor() {
         val choices = PhoneMeshSkins.names() + "Custom accent color…"

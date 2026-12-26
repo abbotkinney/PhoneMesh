@@ -28,7 +28,7 @@ class HopRouter(
     private val onDiagnosticEvent: (PacketDiagnostic) -> Unit = {},
     private val onDuplicatePacket: (MeshPacket) -> Unit = {}
 ) {
-    enum class ReceiveStatus { DELIVERED, RELAYED, PARTIALLY_RELAYED, RELAY_FAILED, DUPLICATE, INVALID, LOCAL_DELIVERY_FAILED, DEDUP_CAPACITY_EXCEEDED }
+    enum class ReceiveStatus { DELIVERED, RELAYED, PARTIALLY_RELAYED, RELAY_QUEUED, RELAY_FAILED, DUPLICATE, INVALID, LOCAL_DELIVERY_FAILED, DEDUP_CAPACITY_EXCEEDED }
     data class ReceiveResult(val status: ReceiveStatus, val relayedOn: List<String> = emptyList(), val failedOn: Map<String, String> = emptyMap(), val error: String? = null)
     data class SendResult(val sentOn: List<String> = emptyList(), val failedOn: Map<String, String> = emptyMap(), val error: String? = null) {
         val accepted: Boolean get() = sentOn.isNotEmpty()

@@ -35,6 +35,18 @@ class IdentityVault(context: Context) {
         return keys
     }
 
+    /** Replaces this installation's signing and exchange identity while retaining the local Keystore wrapping key. */
+    @Synchronized fun rotate(): IdentityKeys {
+        val keys = CryptoEngine.generateIdentity()
+        val edit = prefs.edit()
+            .putString("sign_pub", Base64.encodeToString(keys.signingPublic, Base64.NO_WRAP))
+            .putString("sign_priv", encrypt(keys.signingPrivate))
+            .putString("exchange_pub", Base64.encodeToString(keys.exchangePublic, Base64.NO_WRAP))
+            .putString("exchange_priv", encrypt(keys.exchangePrivate))
+        check(edit.commit()) { "Could not persist the rotated PhoneMesh identity" }
+        return keys
+    }
+
     private fun getSecretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(keyAlias, null) as? SecretKey)?.let { return it }
