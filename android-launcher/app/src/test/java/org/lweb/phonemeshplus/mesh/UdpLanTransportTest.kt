@@ -46,7 +46,7 @@ class UdpLanTransportTest {
             val raw = MeshPacket(3, 1, PacketType.TEXT, 123L, byteArrayOf(4, 5, 6)).encode()
             val sendResult = sender.send(raw)
 
-            assertEquals(1, sendResult.successfulDestinations)
+            assertEquals(1, sendResult.acceptedDestinations)
             assertTrue(sendResult.failedDestinations.isEmpty())
             assertTrue(receivedLatch.await(2, TimeUnit.SECONDS))
             assertArrayEquals(raw, received.get())
