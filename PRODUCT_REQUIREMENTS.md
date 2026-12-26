@@ -14,7 +14,7 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 ## Voice and traffic
 - OGG/Opus mono, 16 kHz, approximately 10 kbps, up to 15 seconds.
 - Complete PhoneMesh packet bundle maximum: 32,768 bytes.
-- Maximum PhoneMesh payload transmitted per rolling 20-second window: 32,768 bytes, counting each destination copy across attached transports.
+- Maximum PhoneMesh payload transmitted per rolling 20-second window: 32,768 bytes, counting each destination copy across attached transports. Charges are persisted so service/process restarts do not reset the budget.
 - The implementation measures PhoneMesh packet bytes at transport send boundaries; underlying Google/Android SDK overhead and radio retransmissions are not exposed by those APIs and are not included in that counter.
 - Recipient must authenticate, decrypt, store, and play the note.
 - Outbox must persist, retry, and clear only on a verified final-recipient acknowledgement.

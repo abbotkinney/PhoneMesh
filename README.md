@@ -16,7 +16,7 @@ feature/complete-phone-mesh — PR #11. This is active implementation work, not 
 - Seven-day voicemail retention, playback, deletion, and an offline-receipt chime when there is no validated network.
 - SQLite store-and-forward queue, retry scheduling, signed final-recipient delivery receipts, 24-hour ordinary queue expiry, and 12-hour SOS queue expiry.
 - Private encrypted SOS packets to selected trusted contacts, persistent replay tracking, a small 911 dialer fallback, and higher queue priority.
-- Rolling 32 KiB / 20-second PhoneMesh payload budget charged before each destination copy across attached transports.
+- Persistent rolling 32 KiB / 20-second PhoneMesh payload budget charged before each destination copy across attached transports, including after service/process restarts.
 - 30-second native heartbeat packets to keep idle peer paths active.
 - First-run tutorial, Venice Sand / Boardwalk Dusk / Pacific Sage themes, custom accent color, and an Android Home launcher intent.
 - Foreground service owns the mesh runtime and durable queue so the Activity can close without intentionally shutting down relaying.

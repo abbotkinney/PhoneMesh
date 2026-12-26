@@ -8,6 +8,7 @@ import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.os.Build
 import org.lweb.phonemeshplus.mesh.HopRouter
@@ -55,6 +56,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
     val contacts = ContactStore(app)
     val voiceStore = VoiceNoteStore(app)
     private val queueStore = MeshQueueStore(app)
+    private val trafficBudgetStore = TrafficBudgetStore(app)
     val diagnostics = DiagnosticsStore(app)
     private val transportPrefs = app.getSharedPreferences("phonemesh_transports", Context.MODE_PRIVATE)
     private val listeners = CopyOnWriteArrayList<(PhoneMeshEvent) -> Unit>()
@@ -73,6 +75,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
         router = HopRouter(
             onLocalPacket = ::handleIncomingPacket,
             onReceiveResult = { transportId, result -> emit(PhoneMeshEvent.Status("$transportId • ${result.status}")) },
+            trafficBudget = TrafficBudget(persistence = trafficBudgetStore, wallClock = { SystemClock.elapsedRealtime() }),
             onTransportError = { transportId, error -> emit(PhoneMeshEvent.Status("$transportId error • ${error.message ?: error.javaClass.simpleName}")) },
             onRelayDeferred = ::queueDeferredRelay,
             onDiagnosticEvent = diagnostics::append
@@ -302,6 +305,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
         contacts.close()
         voiceStore.close()
         diagnostics.close()
+        trafficBudgetStore.close()
     }
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
