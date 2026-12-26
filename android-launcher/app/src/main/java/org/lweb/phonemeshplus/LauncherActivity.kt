@@ -5,7 +5,11 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
+import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.lweb.phonemeshplus.mesh.HopRouter
 import org.lweb.phonemeshplus.mesh.NearbyConnectionsTransport
@@ -18,6 +22,8 @@ import org.lweb.phonemeshplus.mesh.WifiAwareTransport
  */
 class LauncherActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var conversation: TextView
+    private lateinit var composer: EditText
     private lateinit var router: HopRouter
     private lateinit var transportManager: PhoneMeshTransportManager
 
@@ -27,7 +33,12 @@ class LauncherActivity : Activity() {
         router = HopRouter(
             onLocalPacket = { packet ->
                 runOnUiThread {
-                    status.text = getString(R.string.received_packet, packet.type.name, packet.hopCount, packet.packetId.toULong().toString(16))
+                    val display = if (packet.type == org.lweb.phonemeshplus.mesh.PacketType.TEXT) {
+                        String(packet.payload, Charsets.UTF_8)
+                    } else {
+                        getString(R.string.non_text_packet, packet.type.name)
+                    }
+                    conversation.append(getString(R.string.message_received, display))
                 }
             },
             onReceiveResult = { transportId, result ->
@@ -61,9 +72,62 @@ class LauncherActivity : Activity() {
             setPadding(0, 32, 0, 0)
         }
         root.addView(status)
-        setContentView(root)
 
+        conversation = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, 24, 0, 24)
+        }
+        root.addView(ScrollView(this).apply {
+            addView(conversation)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ))
+
+        val composerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        composer = EditText(this).apply {
+            hint = getString(R.string.message_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 1
+            maxLines = 3
+        }
+        composerRow.addView(composer, LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        ))
+        val sendButton = Button(this).apply {
+            text = getString(R.string.send_button)
+            setOnClickListener { sendTextMessage() }
+        }
+        composerRow.addView(sendButton)
+        root.addView(composerRow)
+
+        setContentView(root)
         startTransportsWhenPermitted()
+    }
+
+    private fun sendTextMessage() {
+        val message = composer.text.toString().trim()
+        if (message.isEmpty()) return
+        val packet = org.lweb.phonemeshplus.mesh.MeshPacket.create(
+            org.lweb.phonemeshplus.mesh.PacketType.TEXT,
+            message.toByteArray(Charsets.UTF_8)
+        )
+        val result = router.sendLocal(packet)
+        if (result.accepted) {
+            conversation.append(getString(R.string.message_submitted, message))
+            status.text = getString(R.string.transport_submission, result.sentOn.joinToString())
+            composer.text.clear()
+        } else {
+            status.text = getString(
+                R.string.message_send_failed,
+                result.error ?: result.failedOn.toString()
+            )
+        }
     }
 
     private fun requiredTransportPermissions(): Array<String> {
