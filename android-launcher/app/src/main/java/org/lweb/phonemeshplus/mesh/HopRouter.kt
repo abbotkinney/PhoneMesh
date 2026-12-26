@@ -15,7 +15,8 @@ class HopRouter(
         RELAY_FAILED,
         DUPLICATE,
         INVALID,
-        LOCAL_DELIVERY_FAILED
+        LOCAL_DELIVERY_FAILED,
+        DEDUP_CAPACITY_EXCEEDED
     }
 
     data class ReceiveResult(
@@ -28,10 +29,7 @@ class HopRouter(
     private val transportsLock = Any()
     private val transports = LinkedHashMap<String, MeshTransport>()
     private val seenLock = Any()
-    private val seen = object : LinkedHashMap<Long, Boolean>(minOf(dedupCapacity, 1024), 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>?): Boolean =
-            size > dedupCapacity
-    }
+    private val seen = LinkedHashMap<Long, Boolean>(minOf(dedupCapacity, 1024), 0.75f, true)
 
     init {
         require(dedupCapacity > 0)
@@ -84,17 +82,28 @@ class HopRouter(
             return ReceiveResult(ReceiveStatus.INVALID, error = error.message)
         }
 
-        val firstSeen = synchronized(seenLock) {
+        val admission = synchronized(seenLock) {
             if (seen.containsKey(packet.packetId)) {
                 // Refresh recency for a packet that is still in the bounded cache.
                 seen[packet.packetId]
-                false
+                ReceiveStatus.DUPLICATE
             } else {
+                if (seen.size >= dedupCapacity) {
+                    // Never evict an in-flight delivery: doing so could admit a
+                    // concurrent duplicate and deliver the same packet twice.
+                    val completed = seen.entries.firstOrNull { it.value }
+                    if (completed == null) {
+                        return ReceiveResult(ReceiveStatus.DEDUP_CAPACITY_EXCEEDED)
+                    }
+                    seen.remove(completed.key)
+                }
                 seen[packet.packetId] = false // false means local delivery is in flight
-                true
+                null
             }
         }
-        if (!firstSeen) return ReceiveResult(ReceiveStatus.DUPLICATE)
+        if (admission == ReceiveStatus.DUPLICATE) {
+            return ReceiveResult(ReceiveStatus.DUPLICATE)
+        }
 
         try {
             onLocalPacket(packet)

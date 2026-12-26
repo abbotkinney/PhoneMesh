@@ -228,6 +228,35 @@ class HopRouterTest {
         }
     }
 
+
+    @Test
+    fun dedupCapacityRejectsNewPacketsInsteadOfEvictingInFlightDelivery() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val router = HopRouter(
+            dedupCapacity = 1,
+            onLocalPacket = { entered.countDown(); check(release.await(2, TimeUnit.SECONDS)) },
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> }
+        )
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val first = pool.submit<HopRouter.ReceiveResult> {
+                router.receive(MeshPacket(2, 0, PacketType.TEXT, 21L, byteArrayOf()).encode())
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val second = router.receive(
+                MeshPacket(2, 0, PacketType.TEXT, 22L, byteArrayOf()).encode()
+            )
+            assertEquals(HopRouter.ReceiveStatus.DEDUP_CAPACITY_EXCEEDED, second.status)
+            release.countDown()
+            assertEquals(HopRouter.ReceiveStatus.DELIVERED, first.get(2, TimeUnit.SECONDS).status)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     @Test
     fun dedupCacheIsBounded() {
         val router = router()

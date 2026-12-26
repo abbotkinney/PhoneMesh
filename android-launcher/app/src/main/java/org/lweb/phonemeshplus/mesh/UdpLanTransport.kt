@@ -92,6 +92,9 @@ class UdpLanTransport(
                     } catch (error: IOException) {
                         if (running.get()) failTransport(datagramSocket, onTransportError, error)
                         break
+                    } catch (error: Exception) {
+                        if (running.get()) failTransport(datagramSocket, onTransportError, error)
+                        break
                     }
                 }
             }, "PhoneMesh-UDP-$transportId").apply { isDaemon = true }
