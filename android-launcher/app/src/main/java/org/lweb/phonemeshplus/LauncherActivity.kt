@@ -27,17 +27,17 @@ class LauncherActivity : Activity() {
         router = HopRouter(
             onLocalPacket = { packet ->
                 runOnUiThread {
-                    status.text = "Received ${packet.type.name} • hops ${packet.hopCount} • id ${packet.packetId.toULong().toString(16)}"
+                    status.text = getString(R.string.received_packet, packet.type.name, packet.hopCount, packet.packetId.toULong().toString(16))
                 }
             },
             onReceiveResult = { transportId, result ->
                 runOnUiThread {
-                    status.text = "Ingress $transportId: ${result.status} ${result.error ?: result.failedOn}"
+                    status.text = getString(R.string.ingress_result, transportId, result.status.name, result.error ?: result.failedOn.toString())
                 }
             },
             onTransportError = { transportId, error ->
                 runOnUiThread {
-                    status.text = "Transport $transportId error: ${error.message ?: error.javaClass.simpleName}"
+                    status.text = getString(R.string.transport_error, transportId, error.message ?: error.javaClass.simpleName)
                 }
             }
         )
@@ -48,15 +48,15 @@ class LauncherActivity : Activity() {
             setPadding(40, 48, 40, 40)
         }
         root.addView(TextView(this).apply {
-            text = "PhoneMesh+"
+            text = getString(R.string.app_name)
             textSize = 28f
         })
         root.addView(TextView(this).apply {
-            text = "Native multi-hop router"
+            text = getString(R.string.app_subtitle)
             textSize = 14f
         })
         status = TextView(this).apply {
-            text = "Router ready • checking native radio permissions"
+            text = getString(R.string.router_ready)
             textSize = 16f
             setPadding(0, 32, 0, 0)
         }
@@ -89,27 +89,27 @@ class LauncherActivity : Activity() {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            status.text = "Nearby transports require permissions: ${missing.joinToString()}"
+            status.text = getString(R.string.permissions_required, missing.joinToString())
             requestPermissions(missing.toTypedArray(), REQUEST_TRANSPORT_PERMISSIONS)
             return
         }
 
         try {
             transportManager.attach(NearbyConnectionsTransport(applicationContext))
-            status.text = "Google Nearby Connections starting • waiting for peers"
+            status.text = getString(R.string.nearby_starting)
         } catch (error: Exception) {
-            status.text = "Google Nearby could not start: ${error.message ?: error.javaClass.simpleName}"
+            status.text = getString(R.string.nearby_start_failed, error.message ?: error.javaClass.simpleName)
         }
 
         if (packageManager.hasSystemFeature("android.hardware.wifi.aware")) {
             try {
                 transportManager.attach(WifiAwareTransport(applicationContext))
-                status.text = "Native transports starting • Nearby Connections + Wi-Fi Aware"
+                status.text = getString(R.string.native_transports_starting)
             } catch (error: Exception) {
-                status.text = "Wi-Fi Aware unavailable: ${error.message ?: error.javaClass.simpleName}"
+                status.text = getString(R.string.wifi_aware_unavailable, error.message ?: error.javaClass.simpleName)
             }
         } else {
-            status.text = "Google Nearby starting • this device has no Wi-Fi Aware feature"
+            status.text = getString(R.string.no_wifi_aware_feature)
         }
     }
 
@@ -126,7 +126,7 @@ class LauncherActivity : Activity() {
             }) {
             startTransportsWhenPermitted()
         } else {
-            status.text = "Native transports unavailable • required permissions were not granted"
+            status.text = getString(R.string.permissions_denied)
         }
     }
 
