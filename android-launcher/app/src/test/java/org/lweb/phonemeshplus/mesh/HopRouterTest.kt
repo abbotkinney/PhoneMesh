@@ -123,6 +123,24 @@ class HopRouterTest {
     }
 
     @Test
+    fun deferredOutboundPacketSuppressesItsOwnNetworkEcho() {
+        var localDeliveries = 0
+        var duplicateCallbacks = 0
+        val router = HopRouter(
+            onLocalPacket = { localDeliveries++ },
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> },
+            onDuplicatePacket = { duplicateCallbacks++ }
+        )
+        router.attach(FakeTransport("udp"))
+        val packet = MeshPacket(5, 0, PacketType.OPUS_VOICE, 901L, byteArrayOf(4, 5))
+        assertTrue(router.sendDeferred(packet).accepted)
+        assertEquals(HopRouter.ReceiveStatus.DUPLICATE, router.receive(packet.encode(), "udp").status)
+        assertEquals(0, localDeliveries)
+        assertEquals(0, duplicateCallbacks)
+    }
+
+    @Test
     fun ttlOneIsDeliveredButNotRelayed() {
         val router = router()
         val udp = FakeTransport("udp")
@@ -226,6 +244,7 @@ class HopRouterTest {
     @Test
     fun duplicatePacketIsDeliveredOnlyOnceUnderConcurrency() {
         val deliveries = AtomicInteger()
+        val duplicateCallbacks = AtomicInteger()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val router = HopRouter(
@@ -235,7 +254,8 @@ class HopRouterTest {
                 check(release.await(2, TimeUnit.SECONDS))
             },
             onReceiveResult = { _, _ -> },
-            onTransportError = { _, _ -> }
+            onTransportError = { _, _ -> },
+            onDuplicatePacket = { duplicateCallbacks.incrementAndGet() }
         )
         val raw = MeshPacket(2, 0, PacketType.TEXT, 11L, byteArrayOf()).encode()
         val pool = Executors.newFixedThreadPool(2)
@@ -247,6 +267,7 @@ class HopRouterTest {
             release.countDown()
             assertEquals(HopRouter.ReceiveStatus.DELIVERED, first.get(2, TimeUnit.SECONDS).status)
             assertEquals(1, deliveries.get())
+            assertEquals(0, duplicateCallbacks.get())
         } finally {
             release.countDown()
             pool.shutdownNow()

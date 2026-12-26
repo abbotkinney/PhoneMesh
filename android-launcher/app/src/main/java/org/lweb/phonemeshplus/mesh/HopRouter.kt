@@ -37,8 +37,9 @@ class HopRouter(
     private val transportsLock = Any()
     private val transports = LinkedHashMap<String, MeshTransport>()
     private val seenLock = Any()
-    private val seen = LinkedHashMap<Long, Boolean>(minOf(dedupCapacity, 1024), 0.75f, true)
-    private enum class Admission { ACCEPTED, COMPLETED_DUPLICATE, IN_FLIGHT_DUPLICATE, CAPACITY_EXCEEDED }
+    private val seen = LinkedHashMap<Long, SeenState>(minOf(dedupCapacity, 1024), 0.75f, true)
+    private enum class SeenState { IN_FLIGHT, LOCAL_ORIGIN, REMOTE_RECEIVED }
+    private enum class Admission { ACCEPTED, COMPLETED_DUPLICATE, IN_FLIGHT_DUPLICATE, LOCAL_ECHO, CAPACITY_EXCEEDED }
 
     init { require(dedupCapacity > 0) }
 
@@ -77,24 +78,52 @@ class HopRouter(
             if (seen.containsKey(packet.packetId)) "Packet ID has already been admitted"
             else {
                 if (seen.size >= dedupCapacity) {
-                    val completed = seen.entries.firstOrNull { it.value }
+                    val completed = seen.entries.firstOrNull { it.value != SeenState.IN_FLIGHT }
                     if (completed == null) return@synchronized "Deduplication cache is full"
                     seen.remove(completed.key)
                 }
-                seen[packet.packetId] = true
+                seen[packet.packetId] = SeenState.LOCAL_ORIGIN
                 null
             }
         }
         if (admissionError != null) return SendResult(error = admissionError)
         val result = transmit(packet)
         if (!result.accepted) synchronized(seenLock) {
-            if (seen[packet.packetId] == true) seen.remove(packet.packetId)
+            if (seen[packet.packetId] == SeenState.LOCAL_ORIGIN) seen.remove(packet.packetId)
         }
         return result
     }
 
     /** Replays a durably queued packet without changing its packet ID, TTL, or hop count. */
-    fun sendDeferred(packet: MeshPacket): SendResult = transmit(packet)
+    fun sendDeferred(packet: MeshPacket): SendResult {
+        var newlyAdmitted = false
+        val admissionError = synchronized(seenLock) {
+            if (seen.containsKey(packet.packetId)) {
+                if (seen[packet.packetId] == SeenState.IN_FLIGHT) "Packet is currently being delivered" else null
+            } else {
+                if (seen.size >= dedupCapacity) {
+                    val completed = seen.entries.firstOrNull { it.value != SeenState.IN_FLIGHT }
+                    if (completed == null) "Deduplication cache is full"
+                    else {
+                        seen.remove(completed.key)
+                        seen[packet.packetId] = SeenState.LOCAL_ORIGIN
+                        newlyAdmitted = true
+                        null
+                    }
+                } else {
+                    seen[packet.packetId] = SeenState.LOCAL_ORIGIN
+                    newlyAdmitted = true
+                    null
+                }
+            }
+        }
+        if (admissionError != null) return SendResult(error = admissionError)
+        val result = transmit(packet)
+        if (!result.accepted && newlyAdmitted) synchronized(seenLock) {
+            if (seen[packet.packetId] == SeenState.LOCAL_ORIGIN) seen.remove(packet.packetId)
+        }
+        return result
+    }
 
     private fun transmit(packet: MeshPacket): SendResult {
         val egress = synchronized(transportsLock) { transports.values.toList() }
@@ -133,24 +162,29 @@ class HopRouter(
         }
         val admission = synchronized(seenLock) {
             if (seen.containsKey(packet.packetId)) {
-                if (seen[packet.packetId] == true) Admission.COMPLETED_DUPLICATE else Admission.IN_FLIGHT_DUPLICATE
+                when (seen[packet.packetId]) {
+                    SeenState.IN_FLIGHT -> Admission.IN_FLIGHT_DUPLICATE
+                    SeenState.LOCAL_ORIGIN -> Admission.LOCAL_ECHO
+                    SeenState.REMOTE_RECEIVED -> Admission.COMPLETED_DUPLICATE
+                    null -> Admission.ACCEPTED
+                }
             } else {
                 if (seen.size >= dedupCapacity) {
-                    val completed = seen.entries.firstOrNull { it.value }
+                    val completed = seen.entries.firstOrNull { it.value != SeenState.IN_FLIGHT }
                     if (completed == null) Admission.CAPACITY_EXCEEDED
                     else {
                         seen.remove(completed.key)
-                        seen[packet.packetId] = false
+                        seen[packet.packetId] = SeenState.IN_FLIGHT
                         Admission.ACCEPTED
                     }
                 } else {
-                    seen[packet.packetId] = false
+                    seen[packet.packetId] = SeenState.IN_FLIGHT
                     Admission.ACCEPTED
                 }
             }
         }
         if (admission == Admission.CAPACITY_EXCEEDED) return ReceiveResult(ReceiveStatus.DEDUP_CAPACITY_EXCEEDED)
-        if (admission == Admission.IN_FLIGHT_DUPLICATE) return ReceiveResult(ReceiveStatus.DUPLICATE)
+        if (admission == Admission.IN_FLIGHT_DUPLICATE || admission == Admission.LOCAL_ECHO) return ReceiveResult(ReceiveStatus.DUPLICATE)
         if (admission == Admission.COMPLETED_DUPLICATE) {
             try { onDuplicatePacket(packet) } catch (error: Exception) { onTransportError("duplicate", error) }
             if (packet.ttl > 1 && packet.hopCount < 255 && onRelayDeferred != null) {
@@ -161,10 +195,10 @@ class HopRouter(
             return ReceiveResult(ReceiveStatus.DUPLICATE)
         }
         try { onLocalPacket(packet) } catch (error: Exception) {
-            synchronized(seenLock) { if (seen[packet.packetId] == false) seen.remove(packet.packetId) }
+            synchronized(seenLock) { if (seen[packet.packetId] == SeenState.IN_FLIGHT) seen.remove(packet.packetId) }
             return ReceiveResult(ReceiveStatus.LOCAL_DELIVERY_FAILED, error = error.message ?: error.javaClass.simpleName)
         }
-        synchronized(seenLock) { if (seen.containsKey(packet.packetId)) seen[packet.packetId] = true }
+        synchronized(seenLock) { if (seen.containsKey(packet.packetId)) seen[packet.packetId] = SeenState.REMOTE_RECEIVED }
         if (packet.ttl <= 1 || packet.hopCount == 255) return ReceiveResult(ReceiveStatus.DELIVERED)
 
         val forwardedPacket = packet.forwardedCopy()
