@@ -26,6 +26,8 @@ class UdpLanTransport(
     val isRunning: Boolean
         get() = running.get()
 
+    override fun estimateFanout(): Int = destinations.size
+
     init {
         require(transportId.isNotBlank())
         require(bindPort in 1..65535)

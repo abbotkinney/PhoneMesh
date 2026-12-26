@@ -34,6 +34,7 @@ class WifiAwareTransport(
     private val serviceName: String = "com.lweb.phonemesh.native.v1"
 ) : MeshTransport {
     override val transportId: String = "android-wifi-aware"
+    override fun estimateFanout(): Int = peers.size
 
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(WifiAwareManager::class.java)

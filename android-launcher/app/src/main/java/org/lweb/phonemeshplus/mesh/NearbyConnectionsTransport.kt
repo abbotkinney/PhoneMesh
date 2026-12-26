@@ -31,6 +31,7 @@ class NearbyConnectionsTransport(
     private val strategy: Strategy = Strategy.P2P_CLUSTER
 ) : MeshTransport {
     override val transportId: String = "google-nearby"
+    override fun estimateFanout(): Int = endpoints.size
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
     private val running = AtomicBoolean(false)
