@@ -1,43 +1,60 @@
 # PhoneMesh+ native Android
 
-This branch starts the native PhoneMesh implementation from the repository's existing main branch without building on the RP13 Android adapter work.
+PhoneMesh is a native Android phone-to-phone mesh. The packet/router core is transport-independent: transports carry opaque byte arrays, and the router owns local delivery, duplicate suppression, and forwarding.
 
-## Core
-
-- One transport-independent 16-byte PM preamble.
-- `MeshPacketCodec` validates magic, packet type, TTL, and exact payload length.
-- `HopRouter` performs local delivery, bounded 512-ID duplicate suppression, and multi-transport flooding.
-- Forwarding decrements TTL and increments hop count while preserving the packet ID and payload.
-- `MeshTransport` is the raw-byte boundary; transport adapters do not interpret the packet.
-- `UdpLanTransport` is the first concrete raw transport adapter.
-
-## Preamble
+## Fixed 16-byte PM preamble
 
 | Offset | Bytes | Field |
 |---:|---:|---|
 | 0 | 2 | Magic: `0x50 0x4D` (`PM`) |
-| 2 | 1 | TTL |
+| 2 | 1 | Hop TTL |
 | 3 | 1 | Hop count |
-| 4 | 1 | Type: text `0x01`, Opus voice `0x02`, SOS `0xFF` |
+| 4 | 1 | Packet type: text `0x01`, Opus voice `0x02`, SOS `0xFF` |
 | 5 | 8 | Random packet ID |
 | 13 | 2 | Payload length, big-endian |
 | 15 | 1 | Flags / transport mask |
 
-## Current implementation boundary
+The payload follows immediately after byte 15. The decoder requires the datagram length to equal exactly `16 + payloadLength`. Packet payloads are defensively copied at the model boundary.
 
-Implemented in source: packet codec, raw transport contract, bounded flood router, UDP LAN adapter, minimal native launcher, and unit tests.
+## Implemented in this branch
 
-Not implemented yet: BLE Coded PHY adapter, Wi-Fi Aware adapter, Wi-Fi Direct peer lifecycle, USB/acoustic adapters, persistent message store, Opus capture/playback and delivery, SOS presentation, and background service lifecycle. The UI currently does not attach a transport.
+- `MeshPacketCodec`: fixed-layout encode/decode, magic/type/TTL validation, and exact-length enforcement.
+- `HopRouter`: local delivery, bounded 512-ID duplicate suppression, in-flight admission protection, and multi-transport flooding.
+- Forwarding decrements TTL and increments hop count while preserving packet ID, type, flags, and payload.
+- The ingress transport is excluded from relay egress.
+- Egress failures are returned per transport; one failed egress does not prevent attempts on other transports.
+- `MeshTransport`: opaque raw-byte interface with explicit asynchronous transport-error reporting.
+- `UdpLanTransport`: configured-peer UDP transport, startup rollback on bind failure, atomic peer-list replacement, datagram-size enforcement, and send failure aggregation.
+- Minimal native launcher and Android unit tests.
 
-The preamble is a routing format, not an authentication format. Packet IDs and SOS packets are not authenticated; a receiver must not treat this header alone as proof of sender identity or emergency legitimacy. Android radio support and permissions are device/API dependent.
+## Not implemented / not verified
 
-## Build
+- BLE Coded PHY adapter.
+- Wi-Fi Aware adapter.
+- Wi-Fi Direct peer lifecycle.
+- USB CDC and acoustic adapters.
+- Persistent message storage and seven-day expiry.
+- Opus capture, playback, packetization, and network delivery.
+- SOS presentation and authenticated emergency origin.
+- Background/foreground service lifecycle and reliable operation while the UI is closed.
+- A running multi-hop path across physical phones or radios.
 
-From `android-launcher/`, run:
+The launcher currently attaches no transport. A source build or unit-test pass would not prove physical multi-hop operation.
+
+## Security boundary
+
+The 16-byte preamble is a routing format, not an authentication format. A random 64-bit packet ID is only a deduplication key; it does not authenticate a sender, protect payload confidentiality or integrity, or prove that an SOS is legitimate. The current UDP adapter is not encrypted or authenticated. Do not use this build as a life-safety communications system.
+
+Android radio capabilities, permissions, and background-execution behavior vary by device and OS release.
+
+## Build and verification
+
+From `android-launcher/`:
 
 ```sh
 gradle testDebugUnitTest
+gradle lintDebug
 gradle assembleDebug
 ```
 
-A passing source build and physical multi-device radio tests are not claimed until those jobs are run and verified.
+GitHub Actions runs those three checks on the native hardening branch. Physical-device tests are a separate requirement and are not replaced by CI.

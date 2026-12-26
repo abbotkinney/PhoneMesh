@@ -259,7 +259,12 @@ class HopRouterTest {
 
     @Test
     fun dedupCacheIsBounded() {
-        val router = router()
+        val router = HopRouter(
+            onLocalPacket = {},
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> },
+            dedupCapacity = 2
+        )
         for (id in 1L..3L) {
             router.receive(MeshPacket(2, 0, PacketType.TEXT, id, byteArrayOf()).encode())
         }
