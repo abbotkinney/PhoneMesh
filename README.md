@@ -25,17 +25,21 @@ The payload follows immediately after byte 15. The decoder requires the datagram
 - Egress failures are returned per transport; one failed egress does not prevent attempts on other transports.
 - `MeshTransport`: opaque raw-byte interface with explicit asynchronous transport-error reporting.
 - `UdpLanTransport`: configured-peer UDP transport, startup rollback on bind failure, atomic peer-list replacement, datagram-size enforcement, and per-destination send-submission outcomes. UDP send acceptance is not remote delivery confirmation.
+- `TransportCapabilityNegotiator`: conservative local/peer capability intersection; incompatible or unavailable links are rejected.
+- `TransportSelector`: deterministic candidate filtering and ranking by packet support, payload size, bidirectionality, link quality, latency, and optional low-power preference.
+- Capability data is an adapter contract, not a claim that BLE Coded PHY, Wi-Fi Aware, Wi-Fi Direct, USB CDC, or acoustic hardware is present.
 - Minimal native launcher and Android unit tests.
 
 ## Not implemented / not verified
 
-- BLE Coded PHY adapter.
-- Wi-Fi Aware adapter.
+- Concrete BLE (including runtime Bluetooth-version/PHY discovery and peer handshake) adapter.
+- Wi-Fi Aware adapter and peer lifecycle.
 - Wi-Fi Direct peer lifecycle.
 - USB CDC and acoustic adapters.
+- Wiring negotiated capabilities into live transport selection and automatic transport switching.
 - Persistent message storage and seven-day expiry.
 - Opus capture, playback, packetization, and network delivery.
-- SOS presentation and authenticated emergency origin.
+- SOS presentation.
 - Background/foreground service lifecycle and reliable operation while the UI is closed.
 - A running multi-hop path across physical phones or radios.
 
@@ -57,4 +61,4 @@ gradle lintDebug
 gradle assembleDebug
 ```
 
-GitHub Actions runs those three checks on the native hardening branch. Physical-device tests are a separate requirement and are not replaced by CI.
+GitHub Actions runs those three checks on `main`. Physical-device tests are a separate requirement and are not replaced by CI.
