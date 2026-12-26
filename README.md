@@ -1,6 +1,18 @@
 # PhoneMesh+ native Android
 
-PhoneMesh is a native Android phone-to-phone mesh. The packet/router core is transport-independent: transports carry opaque byte arrays, and the router owns local delivery, duplicate suppression, and forwarding.
+PhoneMesh is a native Android phone-to-phone mesh. Its packet/router core is transport-independent: transports carry opaque byte arrays, and the router owns local delivery, duplicate suppression, and forwarding.
+
+## Product direction — native PhoneMesh
+
+The project direction is a real-world native phone mesh. RP13 and RP14 are not part of PhoneMesh: do not reuse their frames, codecs, admission rules, bridges, adapters, or protocol dependencies.
+
+The intended transport set is:
+- **Google Nearby Connections** as the selected Google transport.
+- **Wi-Fi Aware** as an additional native transport to evaluate and integrate where supported.
+
+These are product requirements supplied by the project owner. They are not claims that either adapter is already implemented or working in the current source. Keep transport implementations independent of packet semantics: they move opaque PhoneMesh packet bytes to and from the native router. A transport manager should own adapter lifecycle, discovery/connection state, availability, and attachment/detachment to the router. Do not silently substitute another transport or remove either intended path.
+
+The PhoneMesh native implementation is the target. Earlier RP13-oriented Android work is historical source material only; reuse a component only after checking that it is protocol-independent and can be connected without importing RP13/RP14 behavior.
 
 ## Fixed 16-byte PM preamble
 
@@ -16,7 +28,7 @@ PhoneMesh is a native Android phone-to-phone mesh. The packet/router core is tra
 
 The payload follows immediately after byte 15. The decoder requires the datagram length to equal exactly `16 + payloadLength`. Packet payloads are defensively copied at the model boundary.
 
-## Implemented in this branch
+## Implemented in main source
 
 - `MeshPacketCodec`: fixed-layout encode/decode, magic/type/TTL validation, and exact-length enforcement.
 - `HopRouter`: local delivery, bounded 512-ID duplicate suppression, in-flight admission protection, and multi-transport flooding.
@@ -27,23 +39,26 @@ The payload follows immediately after byte 15. The decoder requires the datagram
 - `UdpLanTransport`: configured-peer UDP transport, startup rollback on bind failure, atomic peer-list replacement, datagram-size enforcement, and per-destination send-submission outcomes. UDP send acceptance is not remote delivery confirmation.
 - `TransportCapabilityNegotiator`: conservative local/peer capability intersection; incompatible or unavailable links are rejected.
 - `TransportSelector`: deterministic candidate filtering and ranking by packet support, payload size, bidirectionality, link quality, latency, and optional low-power preference.
-- Capability data is an adapter contract, not a claim that BLE Coded PHY, Wi-Fi Aware, Wi-Fi Direct, USB CDC, or acoustic hardware is present.
 - Minimal native launcher and Android unit tests.
 
-## Not implemented / not verified
+## Integration status and required work
 
-- Concrete BLE (including runtime Bluetooth-version/PHY discovery and peer handshake) adapter.
-- Wi-Fi Aware adapter and peer lifecycle.
-- Wi-Fi Direct peer lifecycle.
-- USB CDC and acoustic adapters.
-- Wiring negotiated capabilities into live transport selection and automatic transport switching.
+The README and current main-branch source do not establish that the intended Google Nearby Connections or Wi-Fi Aware adapters are implemented. The launcher currently attaches no transport. The current Android app Gradle dependencies do not include the Google Play Services Nearby Connections library.
+
+Required integration work:
+- Implement and verify a Google Nearby Connections adapter.
+- Implement and verify a Wi-Fi Aware adapter, including API-level capability checks, permissions, discovery, peer lifecycle, and connection teardown.
+- Add a transport manager that owns both adapters and attaches/detaches their `MeshTransport` instances to `HopRouter`.
+- Connect launcher/application lifecycle to that manager; report actual adapter states rather than inferred readiness.
+- Wire capability negotiation into live transport selection only when adapters report real capabilities.
+- Verify ingress, local delivery, duplicate suppression, forwarding, ingress exclusion, error handling, and teardown across the transports.
+- Verify at least two physical Android devices, and a multi-hop path across three devices, before claiming real-world multi-hop operation.
+
+Other work not established by current main source:
 - Persistent message storage and seven-day expiry.
 - Opus capture, playback, packetization, and network delivery.
 - SOS presentation.
 - Background/foreground service lifecycle and reliable operation while the UI is closed.
-- A running multi-hop path across physical phones or radios.
-
-The launcher currently attaches no transport. A source build or unit-test pass would not prove physical multi-hop operation.
 
 ## Security boundary
 
