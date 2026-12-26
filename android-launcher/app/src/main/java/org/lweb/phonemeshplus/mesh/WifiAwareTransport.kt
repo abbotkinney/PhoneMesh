@@ -1,0 +1,205 @@
+package org.lweb.phonemeshplus.mesh
+
+import android.content.Context
+import android.net.wifi.aware.AttachCallback
+import android.net.wifi.aware.DiscoverySession
+import android.net.wifi.aware.DiscoverySessionCallback
+import android.net.wifi.aware.PeerHandle
+import android.net.wifi.aware.PublishConfig
+import android.net.wifi.aware.PublishDiscoverySession
+import android.net.wifi.aware.SubscribeConfig
+import android.net.wifi.aware.SubscribeDiscoverySession
+import android.net.wifi.aware.WifiAwareManager
+import android.net.wifi.aware.WifiAwareSession
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Native Wi-Fi Aware follow-up-message transport.
+ *
+ * Carries opaque PhoneMesh bytes directly through Android's NAN discovery
+ * message API. Android documents these messages as lightweight, potentially
+ * lossy/out-of-order/duplicated, and limited to about 255 bytes. This adapter
+ * is therefore for small mesh packets/control traffic, not voice or bulk data.
+ * It does not establish a Wi-Fi Aware data path/socket.
+ */
+class WifiAwareTransport(
+    context: Context,
+    private val serviceName: String = "com.lweb.phonemesh.native.v1"
+) : MeshTransport {
+    override val transportId: String = "android-wifi-aware"
+
+    private val appContext = context.applicationContext
+    private val manager = appContext.getSystemService(WifiAwareManager::class.java)
+    private val running = AtomicBoolean(false)
+    private val messageIds = AtomicInteger(1)
+    private val peers = ConcurrentHashMap<PeerHandle, DiscoverySession>()
+    @Volatile private var awareSession: WifiAwareSession? = null
+    @Volatile private var publishSession: PublishDiscoverySession? = null
+    @Volatile private var subscribeSession: SubscribeDiscoverySession? = null
+    @Volatile private var packetHandler: ((ByteArray) -> Unit)? = null
+    @Volatile private var errorHandler: ((Throwable) -> Unit)? = null
+
+    override fun start(
+        onRawPacketReceived: (ByteArray) -> Unit,
+        onTransportError: (Throwable) -> Unit
+    ) {
+        check(running.compareAndSet(false, true)) { "Wi-Fi Aware transport already started" }
+        packetHandler = onRawPacketReceived
+        errorHandler = onTransportError
+
+        if (!appContext.packageManager.hasSystemFeature("android.hardware.wifi.aware")) {
+            running.set(false)
+            throw UnsupportedOperationException("This device does not declare Wi-Fi Aware support")
+        }
+        if (manager == null || !manager.isAvailable) {
+            running.set(false)
+            throw IllegalStateException("Wi-Fi Aware is not currently available")
+        }
+
+        manager.attach(object : AttachCallback() {
+            override fun onAttached(session: WifiAwareSession) {
+                if (!running.get()) {
+                    session.close()
+                    return
+                }
+                awareSession = session
+                startPublish(session)
+                startSubscribe(session)
+            }
+
+            override fun onAttachFailed() {
+                reportError(IllegalStateException("Wi-Fi Aware attach failed"))
+            }
+        }, null)
+    }
+
+    override fun send(rawPacket: ByteArray): TransportSendResult {
+        check(running.get()) { "Wi-Fi Aware transport is not running" }
+        require(rawPacket.size in MeshPacket.HEADER_SIZE..MAX_MESSAGE_BYTES) {
+            "Wi-Fi Aware follow-up message must be ${MeshPacket.HEADER_SIZE}..$MAX_MESSAGE_BYTES bytes"
+        }
+
+        val destinations = peers.entries.toList()
+        check(destinations.isNotEmpty()) { "No discovered Wi-Fi Aware peers" }
+
+        val messageId = messageIds.getAndIncrement()
+        val snapshot = rawPacket.copyOf()
+        destinations.forEach { (peer, session) ->
+            try {
+                session.sendMessage(peer, messageId, snapshot.copyOf())
+            } catch (error: RuntimeException) {
+                reportError(error)
+            }
+        }
+        return TransportSendResult(acceptedDestinations = destinations.size)
+    }
+
+    override fun close() {
+        if (!running.compareAndSet(true, false)) return
+        peers.clear()
+        publishSession?.close()
+        subscribeSession?.close()
+        publishSession = null
+        subscribeSession = null
+        awareSession?.close()
+        awareSession = null
+        packetHandler = null
+        errorHandler = null
+    }
+
+    private fun startPublish(session: WifiAwareSession) {
+        session.publish(
+            PublishConfig.Builder().setServiceName(serviceName).build(),
+            object : DiscoverySessionCallback() {
+                override fun onPublishStarted(discoverySession: PublishDiscoverySession) {
+                    publishSession = discoverySession
+                }
+
+                override fun onMessageReceived(peerHandle: PeerHandle, message: ByteArray) {
+                    peers[peerHandle] = publishSession ?: return
+                    deliver(message)
+                }
+
+                override fun onMessageSendFailed(peerHandle: PeerHandle, messageId: Int) {
+                    reportError(IllegalStateException("Wi-Fi Aware publish message failed: $messageId"))
+                }
+
+                override fun onSessionConfigFailed() {
+                    reportError(IllegalStateException("Wi-Fi Aware publish configuration failed"))
+                }
+
+                override fun onSessionTerminated() {
+                    publishSession = null
+                    peers.entries.removeIf { it.value === publishSession }
+                }
+            },
+            null
+        )
+    }
+
+    private fun startSubscribe(session: WifiAwareSession) {
+        session.subscribe(
+            SubscribeConfig.Builder().setServiceName(serviceName).build(),
+            object : DiscoverySessionCallback() {
+                override fun onSubscribeStarted(discoverySession: SubscribeDiscoverySession) {
+                    subscribeSession = discoverySession
+                }
+
+                override fun onServiceDiscovered(
+                    peerHandle: PeerHandle,
+                    serviceSpecificInfo: ByteArray,
+                    matchFilter: List<ByteArray>
+                ) {
+                    subscribeSession?.let { peers[peerHandle] = it }
+                }
+
+                override fun onServiceLost(peerHandle: PeerHandle, reason: Int) {
+                    peers.remove(peerHandle)
+                }
+
+                override fun onMessageReceived(peerHandle: PeerHandle, message: ByteArray) {
+                    subscribeSession?.let { peers[peerHandle] = it }
+                    deliver(message)
+                }
+
+                override fun onMessageSendFailed(peerHandle: PeerHandle, messageId: Int) {
+                    reportError(IllegalStateException("Wi-Fi Aware subscribe message failed: $messageId"))
+                }
+
+                override fun onSessionConfigFailed() {
+                    reportError(IllegalStateException("Wi-Fi Aware subscribe configuration failed"))
+                }
+
+                override fun onSessionTerminated() {
+                    val old = subscribeSession
+                    subscribeSession = null
+                    peers.entries.removeIf { it.value === old }
+                }
+            },
+            null
+        )
+    }
+
+    private fun deliver(message: ByteArray) {
+        if (!running.get()) return
+        if (message.size !in MeshPacket.HEADER_SIZE..MAX_MESSAGE_BYTES) {
+            reportError(IllegalArgumentException("Rejected Wi-Fi Aware message of ${message.size} bytes"))
+            return
+        }
+        try {
+            packetHandler?.invoke(message.copyOf())
+        } catch (error: Exception) {
+            reportError(error)
+        }
+    }
+
+    private fun reportError(error: Throwable) {
+        if (running.get()) errorHandler?.invoke(error)
+    }
+
+    companion object {
+        const val MAX_MESSAGE_BYTES = 255
+    }
+}
