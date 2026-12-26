@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneMesh+</string>
+    <string name="app_subtitle">Native multi-hop router</string>
+    <string name="router_ready">Router ready • checking native radio permissions</string>
+    <string name="received_packet">Received %1$s • hops %2$d • id %3$s</string>
+    <string name="ingress_result">Ingress %1$s: %2$s %3$s</string>
+    <string name="transport_error">Transport %1$s error: %2$s</string>
+    <string name="permissions_required">Nearby transports require permissions: %1$s</string>
+    <string name="nearby_starting">Google Nearby Connections starting • waiting for peers</string>
+    <string name="nearby_start_failed">Google Nearby could not start: %1$s</string>
+    <string name="native_transports_starting">Native transports starting • Nearby Connections + Wi-Fi Aware</string>
+    <string name="wifi_aware_unavailable">Wi-Fi Aware unavailable: %1$s</string>
+    <string name="no_wifi_aware_feature">Google Nearby starting • this device has no Wi-Fi Aware feature</string>
+    <string name="permissions_denied">Native transports unavailable • required permissions were not granted</string>
+</resources>
