@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  unit-tests:
+  android-verification:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,3 +20,7 @@ jobs:
           gradle-version: "8.9"
       - name: Android unit tests
         run: gradle -p android-launcher testDebugUnitTest
+      - name: Android lint
+        run: gradle -p android-launcher lintDebug
+      - name: Assemble debug APK
+        run: gradle -p android-launcher assembleDebug
