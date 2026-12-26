@@ -15,6 +15,8 @@ import org.lweb.phonemeshplus.mesh.HopRouter
 import org.lweb.phonemeshplus.mesh.MeshPacket
 import org.lweb.phonemeshplus.mesh.PacketDiagnostic
 import org.lweb.phonemeshplus.mesh.DiagnosticsStore
+import org.lweb.phonemeshplus.mesh.TrafficBudget
+import org.lweb.phonemeshplus.mesh.TrafficBudgetStore
 import org.lweb.phonemeshplus.mesh.MeshQueueDispatcher
 import org.lweb.phonemeshplus.mesh.MeshQueueStore
 import org.lweb.phonemeshplus.mesh.NearbyConnectionsTransport
