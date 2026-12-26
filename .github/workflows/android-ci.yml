@@ -19,4 +19,4 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Android unit tests
-        run: gradle -p android-launcher testDebugUnitTest
+        run: gradle -p android-launcher testDebugUnitTest assembleDebug
