@@ -1,6 +1,10 @@
 package org.lweb.phonemeshplus.mesh
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.wifi.aware.AttachCallback
 import android.net.wifi.aware.DiscoverySession
 import android.net.wifi.aware.DiscoverySessionCallback
@@ -11,6 +15,7 @@ import android.net.wifi.aware.SubscribeConfig
 import android.net.wifi.aware.SubscribeDiscoverySession
 import android.net.wifi.aware.WifiAwareManager
 import android.net.wifi.aware.WifiAwareSession
+import androidx.core.content.ContextCompat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -115,7 +120,12 @@ class WifiAwareTransport(
         errorHandler = null
     }
 
+    @SuppressLint("MissingPermission")
     private fun startPublish(session: WifiAwareSession) {
+        if (!hasWifiAwareRuntimePermission()) {
+            reportError(SecurityException("Wi-Fi Aware runtime permission is not granted"))
+            return
+        }
         session.publish(
             PublishConfig.Builder().setServiceName(serviceName).build(),
             object : DiscoverySessionCallback() {
@@ -148,7 +158,12 @@ class WifiAwareTransport(
         )
     }
 
+    @SuppressLint("MissingPermission")
     private fun startSubscribe(session: WifiAwareSession) {
+        if (!hasWifiAwareRuntimePermission()) {
+            reportError(SecurityException("Wi-Fi Aware runtime permission is not granted"))
+            return
+        }
         session.subscribe(
             SubscribeConfig.Builder().setServiceName(serviceName).build(),
             object : DiscoverySessionCallback() {
@@ -191,6 +206,16 @@ class WifiAwareTransport(
             },
             null
         )
+    }
+
+    private fun hasWifiAwareRuntimePermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        return ContextCompat.checkSelfPermission(appContext, permission) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     private fun deliver(message: ByteArray) {
