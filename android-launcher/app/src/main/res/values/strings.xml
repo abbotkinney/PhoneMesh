@@ -13,4 +13,11 @@
     <string name="wifi_aware_unavailable">Wi-Fi Aware unavailable: %1$s</string>
     <string name="no_wifi_aware_feature">Google Nearby starting • this device has no Wi-Fi Aware feature</string>
     <string name="permissions_denied">Native transports unavailable • required permissions were not granted</string>
+    <string name="message_hint">Write a mesh message</string>
+    <string name="send_button">Send</string>
+    <string name="message_received">\nPeer: %1$s</string>
+    <string name="message_submitted">\nYou: %1$s</string>
+    <string name="transport_submission">Submitted through: %1$s</string>
+    <string name="message_send_failed">Message not submitted: %1$s</string>
+    <string name="non_text_packet">[%1$s packet]</string>
 </resources>
