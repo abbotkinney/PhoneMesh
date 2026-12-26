@@ -100,7 +100,7 @@ class LauncherActivity : Activity() {
         }
         root.addView(TextView(this).apply { text = "PhoneMesh"; textSize = 27f; setTextColor(skin.ink) })
         root.addView(TextView(this).apply { text = "Private voice notes • phone-to-phone mesh"; textSize = 13f; setTextColor(skin.muted) })
-        status = TextView(this).apply { text = "Starting nearby transports…"; textSize = 13f; setTextColor(skin.ink); setPadding(0, 18, 0, 12) }
+        status = TextView(this).apply { text = "Add a contact, then enable mesh to send voice notes."; textSize = 13f; setTextColor(skin.ink); setPadding(0, 18, 0, 12) }
         root.addView(status)
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -147,7 +147,7 @@ class LauncherActivity : Activity() {
 
         root.addView(TextView(this).apply { text = "Send voice note to"; textSize = 16f; setPadding(0, 18, 0, 6) })
         contactList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(ScrollView(this).apply { addView(contactList) }, LinearLayout.LayoutParams(-1, 110))
+        root.addView(ScrollView(this).apply { addView(contactList) }, LinearLayout.LayoutParams(-1, 160))
 
         val recordButton = Button(this).apply {
             text = "Tap to record voice note"
@@ -200,8 +200,11 @@ class LauncherActivity : Activity() {
         root.addView(recordButton)
         root.addView(TextView(this).apply { text = "Voicemail • automatic 7-day expiry"; textSize = 16f; setPadding(0, 20, 0, 6) })
         voicemailList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(ScrollView(this).apply { addView(voicemailList) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        root.addView(ScrollView(this).apply { addView(voicemailList) }, LinearLayout.LayoutParams(-1, 240))
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        })
     }
  
     private fun showDiagnostics() {
