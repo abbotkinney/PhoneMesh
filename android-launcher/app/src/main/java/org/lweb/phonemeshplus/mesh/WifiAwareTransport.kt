@@ -85,24 +85,25 @@ class WifiAwareTransport(
         }, null)
     }
 
-    override fun send(rawPacket: ByteArray): TransportSendResult {
+    override fun send(rawPacket: ByteArray): TransportSendResult =
+        sendPaced(rawPacket) {}
+
+    override fun sendPaced(rawPacket: ByteArray, beforeEachDestination: () -> Unit): TransportSendResult {
         check(running.get()) { "Wi-Fi Aware transport is not running" }
         val deviceLimit = manager?.characteristics?.maxServiceSpecificInfoLength ?: MAX_MESSAGE_BYTES
         val effectiveLimit = minOf(MAX_MESSAGE_BYTES, deviceLimit)
         require(rawPacket.size in MeshPacket.HEADER_SIZE..effectiveLimit) {
             "Wi-Fi Aware follow-up message must be ${MeshPacket.HEADER_SIZE}..$effectiveLimit bytes on this device"
         }
-
         val destinations = peers.entries.toList()
         check(destinations.isNotEmpty()) { "No discovered Wi-Fi Aware peers" }
-
         val messageId = messageIds.getAndIncrement()
-        val snapshot = rawPacket.copyOf()
         var accepted = 0
         val failed = linkedMapOf<String, String>()
         destinations.forEach { (peer, session) ->
             try {
-                session.sendMessage(peer, messageId, snapshot.copyOf())
+                beforeEachDestination()
+                session.sendMessage(peer, messageId, rawPacket.copyOf())
                 accepted++
             } catch (error: RuntimeException) {
                 failed[peer.hashCode().toString()] = error.message ?: error.javaClass.simpleName

@@ -84,9 +84,9 @@ class HopRouter(
                     failed[transport.transportId] = "Payload exceeds transport limit"
                     continue
                 }
-                val fanout = transport.estimateFanout().coerceAtLeast(0)
-                if (fanout > 0) trafficBudget.acquire(raw.size.toLong() * fanout)
-                val result = transport.send(raw.copyOf())
+                val result = transport.sendPaced(raw.copyOf()) {
+                    trafficBudget.acquire(raw.size.toLong())
+                }
                 if (result.acceptedDestinations > 0) sent += transport.transportId
                 result.failedDestinations.forEach { (destination, message) ->
                     failed["${transport.transportId}@${destination}"] = message
@@ -135,9 +135,9 @@ class HopRouter(
                     failed[transport.transportId] = "Payload exceeds transport limit"
                     continue
                 }
-                val fanout = transport.estimateFanout().coerceAtLeast(0)
-                if (fanout > 0) trafficBudget.acquire(relayBytes.size.toLong() * fanout)
-                val result = transport.send(relayBytes.copyOf())
+                val result = transport.sendPaced(relayBytes.copyOf()) {
+                    trafficBudget.acquire(relayBytes.size.toLong())
+                }
                 if (result.acceptedDestinations > 0) relayed += transport.transportId
                 result.failedDestinations.forEach { (destination, message) -> failed["${transport.transportId}@${destination}"] = message }
             } catch (error: Exception) {

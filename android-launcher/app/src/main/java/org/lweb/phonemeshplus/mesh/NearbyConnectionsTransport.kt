@@ -64,22 +64,22 @@ class NearbyConnectionsTransport(
         ).addOnFailureListener(::reportError)
     }
 
-    override fun send(rawPacket: ByteArray): TransportSendResult {
+    override fun send(rawPacket: ByteArray): TransportSendResult =
+        sendPaced(rawPacket) {}
+
+    override fun sendPaced(rawPacket: ByteArray, beforeEachDestination: () -> Unit): TransportSendResult {
         check(running.get()) { "Nearby transport is not running" }
         require(rawPacket.isNotEmpty()) { "Nearby byte payload must not be empty" }
         require(rawPacket.size <= minOf(32 * 1024, ConnectionsClient.MAX_BYTES_DATA_SIZE)) {
             "Packet exceeds PhoneMesh Nearby BYTES limit (32 KiB)"
         }
-
         val destinations = endpoints.toList()
         check(destinations.isNotEmpty()) { "No connected Nearby endpoints" }
-
-        // A successful API submission is not an end-to-end delivery ACK.
-        // Each endpoint receives its own immutable SDK Payload instance.
         var accepted = 0
         val failed = linkedMapOf<String, String>()
         destinations.forEach { endpointId ->
             try {
+                beforeEachDestination()
                 client.sendPayload(endpointId, Payload.fromBytes(rawPacket.copyOf()))
                     .addOnFailureListener(::reportError)
                 accepted++

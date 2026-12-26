@@ -17,6 +17,11 @@ class HopRouterTrafficBudgetTest {
             sends++
             return TransportSendResult(fanout)
         }
+        override fun sendPaced(rawPacket: ByteArray, beforeEachDestination: () -> Unit): TransportSendResult {
+            repeat(fanout) { beforeEachDestination() }
+            sends++
+            return TransportSendResult(fanout)
+        }
         override fun close() = Unit
     }
 

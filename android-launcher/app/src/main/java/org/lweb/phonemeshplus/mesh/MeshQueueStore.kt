@@ -15,10 +15,11 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(context.applicationCon
             row_id INTEGER PRIMARY KEY AUTOINCREMENT, packet_id TEXT NOT NULL, kind TEXT NOT NULL,
             message_id TEXT, recipient_hash TEXT, raw_packet BLOB NOT NULL,
             created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL,
-            next_attempt_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0,
             UNIQUE(packet_id, kind)
         )""".trimIndent())
-        db.execSQL("CREATE INDEX queue_due ON packet_queue(next_attempt_ms, expires_at_ms)")
+        db.execSQL("CREATE INDEX queue_due ON packet_queue(priority DESC, next_attempt_ms, expires_at_ms)")
+        db.execSQL("CREATE TABLE sos_seen (id TEXT PRIMARY KEY NOT NULL, timestamp_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
@@ -31,6 +32,7 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(context.applicationCon
             if (recipientHash != null) put("recipient_hash", recipientHash)
             put("raw_packet", packet.encode()); put("created_at_ms", nowMs)
             put("expires_at_ms", nowMs + ttl); put("next_attempt_ms", nowMs); put("attempts", 0)
+            put("priority", when (packet.type) { PacketType.SOS -> 100; PacketType.DELIVERY_ACK -> 50; PacketType.CONTACT_INTRO -> 10; else -> 0 })
         }
         writableDatabase.insertWithOnConflict("packet_queue", null, values, SQLiteDatabase.CONFLICT_IGNORE)
     }
@@ -41,7 +43,7 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(context.applicationCon
         readableDatabase.query("packet_queue",
             arrayOf("row_id", "kind", "message_id", "recipient_hash", "raw_packet", "attempts"),
             "next_attempt_ms <= ? AND expires_at_ms > ?", arrayOf(nowMs.toString(), nowMs.toString()),
-            null, null, "created_at_ms ASC", limit.toString()).use { c ->
+            null, null, "priority DESC, created_at_ms ASC", limit.toString()).use { c ->
             while (c.moveToNext()) rows += QueuedPacket(c.getLong(0), QueueKind.valueOf(c.getString(1)),
                 c.getString(2), c.getString(3), c.getBlob(4), c.getInt(5))
         }
@@ -60,8 +62,19 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(context.applicationCon
         purgeExpired(nowMs)
         readableDatabase.rawQuery("SELECT COUNT(*) FROM packet_queue", null).use { c -> return if (c.moveToFirst()) c.getInt(0) else 0 }
     }
-    @Synchronized fun purgeExpired(nowMs: Long = System.currentTimeMillis()): Int =
-        writableDatabase.delete("packet_queue", "expires_at_ms <= ?", arrayOf(nowMs.toString()))
+    @Synchronized fun recordSosOnce(id: java.util.UUID, timestampMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
+        writableDatabase.delete("sos_seen", "created_at_ms < ?", arrayOf((nowMs - SOS_RETENTION_MS).toString()))
+        val values = ContentValues().apply {
+            put("id", id.toString()); put("timestamp_ms", timestampMs); put("created_at_ms", nowMs)
+        }
+        return writableDatabase.insertWithOnConflict("sos_seen", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+    }
+
+    @Synchronized fun purgeExpired(nowMs: Long = System.currentTimeMillis()): Int {
+        val removed = writableDatabase.delete("packet_queue", "expires_at_ms <= ?", arrayOf(nowMs.toString()))
+        writableDatabase.delete("sos_seen", "created_at_ms < ?", arrayOf((nowMs - SOS_RETENTION_MS).toString()))
+        return removed
+    }
 
     companion object {
         const val STANDARD_RETENTION_MS = 24L * 60 * 60 * 1000

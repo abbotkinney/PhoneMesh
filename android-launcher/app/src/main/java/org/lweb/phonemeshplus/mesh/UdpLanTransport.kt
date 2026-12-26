@@ -115,18 +115,21 @@ class UdpLanTransport(
         }
     }
 
-    override fun send(rawPacket: ByteArray): TransportSendResult {
+    override fun send(rawPacket: ByteArray): TransportSendResult =
+        sendPaced(rawPacket) {}
+
+    override fun sendPaced(rawPacket: ByteArray, beforeEachDestination: () -> Unit): TransportSendResult {
         require(rawPacket.size in MeshPacket.HEADER_SIZE..maxDatagramBytes)
         val packetSnapshot = rawPacket.copyOf()
         val datagramSocket = checkNotNull(socket) { "UDP transport is not started" }
         check(running.get()) { "UDP transport is not running" }
         val peers = destinations
         check(peers.isNotEmpty()) { "No UDP peers configured" }
-
         var successes = 0
         val failures = linkedMapOf<String, String>()
         for (peer in peers) {
             try {
+                beforeEachDestination()
                 datagramSocket.send(DatagramPacket(packetSnapshot, packetSnapshot.size, peer))
                 successes++
             } catch (error: Exception) {

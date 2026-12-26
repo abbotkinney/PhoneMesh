@@ -1,92 +1,62 @@
-# PhoneMesh product requirements and completion gates
-
-This is the working acceptance list for the native PhoneMesh application. It distinguishes user requirements from implementation status. A design or test does not make a feature complete.
+# PhoneMesh requirements and acceptance gates
 
 ## Product purpose
-PhoneMesh began as a private SOS system and is intended to provide real phone-to-phone, offline-capable communication with automatic store-and-forward relaying. It must be symmetrical: two users without cellular service must be able to discover, introduce, address, receive from, and relay for one another without either person operating routing hashes.
-
-This is a real-world system, not a simulation. No release claim may be based only on unit tests.
+PhoneMesh began as a private SOS system and is intended to provide real phone-to-phone, offline-capable communication with automatic store-and-forward relaying. Voice notes are the primary user communication. A person should not need to know routing hashes or understand hop management.
 
 ## Architecture constraints
-- Native Android implementation.
-- Google Nearby Connections is the selected Google peer-to-peer transport.
-- Android Wi-Fi Aware is a separate native transport, not a synonym or fallback name for Nearby Connections.
-- Wi-Fi Aware discovery follow-up messages are small and unreliable; voice data requires an actual data path or another capable connected transport.
-- Keep the transport-independent PhoneMesh packet/router core. Do not reintroduce RP13/RP14 codecs, frames, bridges, adapters, or compatibility paths.
-- Relays forward automatically when a packet arrives; users should not manually trigger each hop.
-- Never claim an untested radio or path works.
+- Native Android.
+- Google Nearby Connections is the selected primary peer transport.
+- Wi-Fi Aware is a separate native transport. Current follow-up messages are small and unreliable; do not use them for voice-sized payloads.
+- Relays forward automatically. No manual per-hop action.
+- Keep the transport-independent PhoneMesh packet/router. Do not reintroduce RP13/RP14 frames, codecs, bridges, adapters, or compatibility dependencies.
+- Do not call unit tests a world test.
 
-## Communication and voice
-- Voice notes are the primary communication experience. Text is not the milestone priority.
-- Record OGG/Opus, mono, 16 kHz, approximately 10 kbps; target up to 15 seconds.
-- The complete bundle is limited to 32,768 bytes, including all PhoneMesh and voice-envelope overhead.
-- No more than 32,768 bytes may be transmitted in any rolling 20-second window, aggregated across transports and destination copies.
-- Voice notes must be stored and forwarded through intermediate phones.
-- Recipient must be able to reassemble, store, and play the note.
-- Delivery status must distinguish queued, transmitted, relayed, delivered, and failed; transport submission is not delivery confirmation.
-- Durable queue, retry/acknowledgement behavior, duplicate suppression, and expiry are required.
+## Voice and traffic
+- OGG/Opus mono, 16 kHz, approximately 10 kbps, up to 15 seconds.
+- Complete PhoneMesh packet bundle maximum: 32,768 bytes.
+- Maximum PhoneMesh payload transmitted per rolling 20-second window: 32,768 bytes, counting each destination copy across attached transports.
+- The implementation measures PhoneMesh packet bytes at transport send boundaries; underlying Google/Android SDK overhead and radio retransmissions are not exposed by those APIs and are not included in that counter.
+- Recipient must authenticate, decrypt, store, and play the note.
+- Outbox must persist, retry, and clear only on a verified final-recipient acknowledgement.
 
-## Identity, contact introduction, and privacy
-- First contact must exchange the artifacts required for both users to communicate symmetrically, including when neither has phone service or a phone number is known.
-- Identity artifacts must be shareable by QR/NFC and through nearby introduction.
-- A routing identifier/hash must be generated and managed automatically; ordinary users must not be asked to enter or operate hashes.
-- Peer identity must be cryptographically verified. Transport authentication tokens are not a substitute.
-- Private voice and SOS payloads require end-to-end authenticated encryption.
-- Relays should not learn communicating users' real identities or private payload content beyond what routing requires.
-- Key rotation, revocation, replay protection, and recovery need explicit behavior.
+## Identity and privacy
+- Each install creates Ed25519 signing and X25519 exchange keys.
+- Contact artifacts bind alias, public keys, and node hash under an Ed25519 signature.
+- QR and nearby introduction are supported. Nearby introductions remain pending until the user approves after comparing the safety code.
+- Voice and SOS payloads are encrypted per recipient with X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 signatures.
+- Identity private keys and local voicemail audio are encrypted with Android Keystore AES-GCM.
+- Key rotation, revocation, recovery, and independent security review remain required.
 
-## Store, retention, and offline alerts
-- General messages, contact artifacts, and relay/outbox data expire after a configurable 12- or 24-hour policy.
-- Voicemails expire after seven days.
-- Received voicemail should create an unobtrusive local sound alert when the phone has no validated internet/cellular network; a local mesh radio connection may still be active.
-- Retention must be enforced on startup and during normal operation, not only when the user opens a screen.
+## Queue and retention
+- Ordinary outbox/relay/ack queue entries expire after 24 hours.
+- SOS queue entries expire after 12 hours.
+- Voicemail audio expires after seven days.
+- Queue retries after transport failure and retries accepted outbound packets until a signed final-recipient receipt arrives.
+- SOS replay IDs are persisted for the 12-hour SOS retention window.
+- The queue database is durable, but the current dispatcher is still owned by the activity; background continuity requires the foreground service.
 
-## SOS behavior and safety
-- SOS must be discreet and integrated into a normal-looking interface; no oversized emergency button.
-- Provide a clear 911 dialer fallback. The app must not claim it can contact emergency services when only an offline mesh is available.
-- SOS messages must be authenticated, replay-protected, rate-limited, hop-limited, and routed only to the intended contact/group policy.
-- Location is opt-in per SOS and must not be broadcast in plaintext.
-- The app must distinguish mesh relay from delivery to a person or emergency service.
+## SOS
+- SOS is a small, ordinary UI action, not an oversized emergency button.
+- SOS is encrypted separately for selected trusted contacts and forwarded as opaque payload by relays.
+- A 911 action opens the Android dialer; it does not auto-call and PhoneMesh does not deliver messages to emergency services.
+- SOS must not be marketed as an emergency-service replacement.
 
-## App experience
-- Calm, lightweight native UI.
-- First-run setup and a short tutorial.
-- Automatic identity/node initialization.
-- Shareable contact/piconet creation.
-- Editable appearance: Venice Sand default, Boardwalk Dusk, Pacific Sage, and a user-selected accent color.
-- Voicemail box with playback and expiry information.
-- A persistent background-capable mesh service with clear Android permission and battery behavior.
+## User experience
+- First-run tutorial and automatic node identity initialization.
+- Contact QR sharing and automatic nearby contact-card exchange.
+- User-selectable recipients for voice notes and SOS.
+- Seven-day voicemail box with playback and deletion.
+- Built-in Venice Sand, Boardwalk Dusk, Pacific Sage themes and editable accent color.
 
-## Current implementation snapshot
-Verified in source at branch feature/complete-phone-mesh, commit f0d5327fb35d6ea0cf0026453323c6ca01d60b8e:
-- Native OGG/Opus recording and playback classes have been added.
-- Voice-note envelopes are constrained so the complete PhoneMesh packet is at most 32 KiB.
-- A local SQLite voicemail store with seven-day expiry has been added.
-- The launcher has a hold-to-record voice-note screen and incoming voicemail list.
-- A shared rolling-window TX budget has been added to the router and charged using each transport's estimated fanout.
-- Existing Nearby Connections and Wi-Fi Aware adapters remain separate; Wi-Fi Aware follow-up messaging remains unsuitable for voice payloads.
+## Current source implementation status
+Source work on feature/complete-phone-mesh now includes the items above except the items explicitly listed as remaining. CI on the latest head must pass before any APK is called build-verified. Even after CI passes, no physical radio or multi-hop claim is valid until device tests are run.
 
-Not yet implemented or not yet verified:
-- Build/test/lint/APK result for this commit is pending CI.
-- Physical voice transfer across two phones and automatic A-to-B-to-C relay has not been run.
-- End-to-end encryption and authenticated peer identity are not integrated.
-- First-contact identity artifact exchange, QR/NFC generation and ingestion, and contact authorization are not integrated.
-- Durable outbound queue, final-recipient acknowledgements, retries, and multi-hop delivery receipts are not integrated.
-- 12/24-hour expiry for non-voicemail records is not integrated.
-- Background foreground-service lifecycle and reliable operation with the UI closed are not integrated.
-- SOS workflow, signature verification, discreet 911 fallback, and location privacy are not integrated.
-- Editable skins, first-run tutorial, and automatic identity setup are not integrated.
-- Wi-Fi Aware high-throughput data-path/socket support is not integrated.
-- Real radio/world tests remain mandatory.
-
-## Release acceptance gates
-1. Two physical Android phones discover and connect using Nearby Connections with no cellular service.
-2. Both phones introduce and verify contacts symmetrically without phone numbers, using QR and nearby exchange.
-3. A recorded Opus note is delivered, stored, and played on the other phone.
-4. Three phones demonstrate A-to-B-to-C delivery with A-C direct connectivity disabled; B relays automatically.
-5. Packet captures/logs prove the 32 KiB bundle cap and aggregate 32 KiB/20-second rolling TX cap, counting each destination copy across all transports.
-6. Repeat with radio interruption, app backgrounding, process restart, queue persistence, retry, deduplication, and expiry.
-7. Verify encrypted payload confidentiality, signature validation, replay rejection, contact revocation, and SOS authorization.
-8. Wi-Fi Aware must pass its own independent physical test; it is not inferred from Nearby success.
-9. Keep raw logs, device models/OS versions, timestamps, packet hashes, and build SHA-256 with every world-test result.
-10. Do not describe PhoneMesh as an emergency-service replacement or production-safe until the safety and field-validation gates are passed.
+## Remaining completion gates
+1. Implement a foreground service that owns router, transports, and queue; verify activity close/recreate and process restart behavior.
+2. Test two physical Android phones with cellular service disabled: discovery, QR pairing, trust approval, voice recording, encrypted delivery, playback, and signed receipt.
+3. Test three physical phones A-to-B-to-C with direct A-to-C connectivity disabled. Verify B automatically relays and C plays the voice note.
+4. Test interruption/recovery, queue persistence, retransmission, duplicate handling, retention, and SOS replay rejection.
+5. Capture packet logs and verify the 32 KiB complete-bundle cap and rolling 32 KiB/20-second PhoneMesh payload budget across destination copies.
+6. Independently test Wi-Fi Aware. Nearby success does not count as Wi-Fi Aware success.
+7. Complete key rotation/revocation/recovery, permission/background/battery testing, and independent security review.
+8. Preserve raw logs, phone models, Android versions, timestamps, packet hashes, and APK hashes for every world-test run.

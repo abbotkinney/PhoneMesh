@@ -19,5 +19,9 @@ interface MeshTransport : AutoCloseable {
     fun supportsPayloadSize(bytes: Int): Boolean = true
     fun start(onRawPacketReceived: (ByteArray) -> Unit, onTransportError: (Throwable) -> Unit)
     fun send(rawPacket: ByteArray): TransportSendResult
+    fun sendPaced(rawPacket: ByteArray, beforeEachDestination: () -> Unit): TransportSendResult {
+        beforeEachDestination()
+        return send(rawPacket)
+    }
     override fun close()
 }

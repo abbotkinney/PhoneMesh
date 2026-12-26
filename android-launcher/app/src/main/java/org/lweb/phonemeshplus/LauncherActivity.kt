@@ -4,8 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.content.res.ColorStateList
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -40,7 +44,9 @@ import org.lweb.phonemeshplus.security.VerifiedContact
 import org.lweb.phonemeshplus.voice.OpusVoicePlayer
 import org.lweb.phonemeshplus.voice.OpusVoiceRecorder
 import org.lweb.phonemeshplus.voice.SecureVoicePacket
+import org.lweb.phonemeshplus.voice.SecureSosPacket
 import org.lweb.phonemeshplus.voice.VoiceNoteStore
+import org.lweb.phonemeshplus.ui.PhoneMeshSkins
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
@@ -84,8 +90,16 @@ class LauncherActivity : Activity() {
                 runOnUiThread { status.text = "$transportId error • ${error.message ?: error.javaClass.simpleName}" }
             },
             onRelayDeferred = { packet ->
-                val messageId = if (packet.type == PacketType.OPUS_VOICE) runCatching { SecureVoicePacket.messageId(packet).toString() }.getOrNull() else null
-                val recipientHash = if (packet.type == PacketType.OPUS_VOICE) runCatching { SecureVoicePacket.recipientHash(packet).joinToString("") { "%02x".format(it) } }.getOrNull() else null
+                val messageId = when (packet.type) {
+                    PacketType.OPUS_VOICE -> runCatching { SecureVoicePacket.messageId(packet).toString() }.getOrNull()
+                    PacketType.SOS -> runCatching { SecureSosPacket.messageId(packet).toString() }.getOrNull()
+                    else -> null
+                }
+                val recipientHash = when (packet.type) {
+                    PacketType.OPUS_VOICE -> runCatching { SecureVoicePacket.recipientHash(packet).joinToString("") { "%02x".format(it) } }.getOrNull()
+                    PacketType.SOS -> runCatching { SecureSosPacket.recipientHash(packet).joinToString("") { "%02x".format(it) } }.getOrNull()
+                    else -> null
+                }
                 queueDispatcher.enqueue(packet, QueueKind.RELAY, messageId, recipientHash)
             }
         )
@@ -97,22 +111,26 @@ class LauncherActivity : Activity() {
         refreshVoicemail()
         handleJoinIntent(intent)
         startTransportsWhenPermitted()
+        if (!getSharedPreferences("phonemesh_tutorial", MODE_PRIVATE).getBoolean("complete", false)) {
+            showTutorialStep(0)
+        }
     }
 
     private fun buildVoiceUi() {
+        val skin = PhoneMeshSkins.load(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 36, 32, 24)
-            setBackgroundColor(0xFFF4F4F2.toInt())
+            setBackgroundColor(skin.background)
         }
-        root.addView(TextView(this).apply { text = "PhoneMesh"; textSize = 27f; setTextColor(0xFF202020.toInt()) })
-        root.addView(TextView(this).apply { text = "Private voice notes • phone-to-phone mesh"; textSize = 13f; setTextColor(0xFF606060.toInt()) })
-        status = TextView(this).apply { text = "Starting nearby transports…"; textSize = 13f; setPadding(0, 18, 0, 12) }
+        root.addView(TextView(this).apply { text = "PhoneMesh"; textSize = 27f; setTextColor(skin.ink) })
+        root.addView(TextView(this).apply { text = "Private voice notes • phone-to-phone mesh"; textSize = 13f; setTextColor(skin.muted) })
+        status = TextView(this).apply { text = "Starting nearby transports…"; textSize = 13f; setTextColor(skin.ink); setPadding(0, 18, 0, 12) }
         root.addView(status)
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(Button(this).apply {
-            text = "Share contact QR"
+            text = "Share QR"
             setOnClickListener { showMyContactQr() }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(Button(this).apply {
@@ -122,7 +140,22 @@ class LauncherActivity : Activity() {
                 status.text = "Exchanging signed contact cards with nearby peers"
             }
         }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(Button(this).apply {
+            text = "Appearance"
+            setOnClickListener { showSkinEditor() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
+
+        val safetyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        safetyActions.addView(Button(this).apply {
+            text = "Send private SOS"
+            setOnClickListener { confirmSendSos() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        safetyActions.addView(Button(this).apply {
+            text = "Call 911"
+            setOnClickListener { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:911"))) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(safetyActions)
 
         root.addView(TextView(this).apply { text = "Send voice note to"; textSize = 16f; setPadding(0, 18, 0, 6) })
         contactList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -163,7 +196,7 @@ class LauncherActivity : Activity() {
                                         } catch (error: Exception) { failures += (error.message ?: error.javaClass.simpleName) }
                                     }
                                     runOnUiThread {
-                                        status.text = if (accepted > 0) "Encrypted voice note submitted for $accepted contact(s)" else "Voice note not sent • ${failures.firstOrNull() ?: "No active route"}"
+                                        status.text = if (accepted > 0) "Encrypted voice note queued for $accepted contact(s) • awaiting delivery receipt" else "Voice note not queued • ${failures.firstOrNull() ?: "No active route"}"
                                     }
                                 }
                             } catch (error: Exception) { status.text = "Voice note not created • ${error.message}" }
@@ -174,11 +207,59 @@ class LauncherActivity : Activity() {
                 }
             }
         }
+        recordButton.backgroundTintList = ColorStateList.valueOf(skin.accent)
+        recordButton.setTextColor(Color.WHITE)
         root.addView(recordButton)
         root.addView(TextView(this).apply { text = "Voicemail • automatic 7-day expiry"; textSize = 16f; setPadding(0, 20, 0, 6) })
         voicemailList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(voicemailList) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+ 
+    private fun showSkinEditor() {
+        val choices = PhoneMeshSkins.names() + "Custom accent color…"
+        AlertDialog.Builder(this)
+            .setTitle("Appearance")
+            .setItems(choices) { _, which ->
+                if (which < PhoneMeshSkins.names().size) {
+                    PhoneMeshSkins.savePreset(this, choices[which])
+                    buildVoiceUi(); refreshContacts(); refreshVoicemail()
+                } else {
+                    val field = android.widget.EditText(this).apply {
+                        hint = "#RRGGBB"
+                        setText(String.format("#%06X", 0xFFFFFF and PhoneMeshSkins.load(this@LauncherActivity).accent))
+                    }
+                    AlertDialog.Builder(this).setTitle("Custom accent").setView(field)
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Save") { _, _ ->
+                            try {
+                                PhoneMeshSkins.saveAccent(this, field.text.toString())
+                                buildVoiceUi(); refreshContacts(); refreshVoicemail()
+                            } catch (_: Exception) {
+                                status.text = "Enter a valid color such as #426B78"
+                            }
+                        }.show()
+                }
+            }.show()
+    }
+
+    private fun showTutorialStep(step: Int) {
+        val pages = arrayOf(
+            "Create your contact card with Share contact QR, or meet another PhoneMesh phone nearby. Your identity and routing hash are initialized automatically.",
+            "Approve a nearby contact only after comparing the safety code. Select trusted contacts, then hold the voice button to record an encrypted note.",
+            "Phones relay packets automatically. Received notes appear in the seven-day voicemail box. SOS is private to selected contacts; use the 911 dialer for emergency services."
+        )
+        AlertDialog.Builder(this)
+            .setTitle("PhoneMesh quick setup • ${step + 1}/3")
+            .setMessage(pages[step])
+            .setNegativeButton("Skip") { _, _ ->
+                getSharedPreferences("phonemesh_tutorial", MODE_PRIVATE).edit().putBoolean("complete", true).apply()
+            }
+            .setPositiveButton(if (step == pages.lastIndex) "Finish" else "Next") { _, _ ->
+                if (step == pages.lastIndex) {
+                    getSharedPreferences("phonemesh_tutorial", MODE_PRIVATE).edit().putBoolean("complete", true).apply()
+                } else showTutorialStep(step + 1)
+            }.show()
     }
 
     private fun handleIncomingPacket(packet: MeshPacket) {
@@ -227,9 +308,76 @@ class LauncherActivity : Activity() {
                     runOnUiThread { status.text = "Voice note delivery confirmed" }
                 }
             }
-            PacketType.SOS -> runOnUiThread { status.text = "SOS packet received • ${packet.hopCount} hops" }
+            PacketType.SOS -> {
+                try {
+                    val recipientHash = SecureSosPacket.recipientHash(packet)
+                    if (!MessageDigest.isEqual(recipientHash, identity.nodeHash())) return
+                    val senderHash = SecureSosPacket.senderHash(packet)
+                    val sender = contacts.find(senderHash) ?: return
+                    val sos = SecureSosPacket.open(packet, identity, sender) ?: return
+                    if (queueStore.recordSosOnce(sos.id, sos.timestampMs)) {
+                        queueDispatcher.enqueue(
+                            DeliveryAck.create(sos.id, identity, senderHash),
+                            QueueKind.ACK, sos.id.toString(), senderHash.joinToString("") { "%02x".format(it) }
+                        )
+                        runOnUiThread { showIncomingSos(sender.alias, sos.message, packet.hopCount) }
+                    }
+                } catch (_: Exception) {
+                    runOnUiThread { status.text = "Rejected unauthenticated SOS packet" }
+                }
+            }
             else -> Unit
         }
+    }
+
+    private fun confirmSendSos() {
+        val recipients = contacts.trustedContacts().filter { it.nodeHashHex in selectedRecipients }
+        if (recipients.isEmpty()) {
+            status.text = "Select at least one trusted contact before sending a private SOS"
+            return
+        }
+        val prefs = getSharedPreferences("phonemesh_sos", MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("last_sent_ms", 0L)
+        if (now - last < 30_000L) {
+            status.text = "SOS rate limit active • wait before sending another alert"
+            return
+        }
+        val message = android.widget.EditText(this).apply {
+            hint = "Optional short message"
+            setText("I need help. Please contact me.")
+            minLines = 2
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Send private SOS?")
+            .setMessage("This encrypted alert will go only to the selected trusted contacts. It does not contact emergency services.")
+            .setView(message)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send SOS") { _, _ ->
+                prefs.edit().putLong("last_sent_ms", now).apply()
+                val id = java.util.UUID.randomUUID()
+                val text = message.text.toString().trim().ifEmpty { "I need help. Please contact me." }
+                sendExecutor.execute {
+                    recipients.forEach { recipient ->
+                        runCatching {
+                            val packet = SecureSosPacket.create(id, text, identity, recipient)
+                            queueDispatcher.enqueue(packet, QueueKind.OUTBOUND, id.toString(), recipient.nodeHashHex)
+                        }
+                    }
+                    runOnUiThread { status.text = "Private SOS queued for ${recipients.size} trusted contact(s)" }
+                }
+            }.show()
+    }
+
+    private fun showIncomingSos(senderAlias: String, message: String, hops: Int) {
+        AlertDialog.Builder(this)
+            .setTitle("Private SOS from $senderAlias")
+            .setMessage("$message\n\nRelayed across $hops hop(s). This is a PhoneMesh alert, not an emergency-service dispatch.")
+            .setPositiveButton("Call 911") { _, _ ->
+                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:911")))
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun sendContactIntroduction() {
@@ -265,7 +413,15 @@ class LauncherActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, 520))
             addView(TextView(this@LauncherActivity).apply { text = "Scan to add $alias"; textSize = 13f })
         }
-        AlertDialog.Builder(this).setTitle("Your PhoneMesh contact card").setView(content).setPositiveButton("Close", null).show()
+        AlertDialog.Builder(this).setTitle("Your PhoneMesh contact card").setView(content)
+            .setNeutralButton("Share link") { _, _ ->
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, uri)
+                }
+                startActivity(Intent.createChooser(share, "Share PhoneMesh contact"))
+            }
+            .setPositiveButton("Close", null).show()
     }
 
     private fun handleJoinIntent(intent: android.content.Intent?) {
@@ -320,7 +476,8 @@ class LauncherActivity : Activity() {
         }
         notes.forEach { note ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 6, 0, 6) }
-            row.addView(TextView(this).apply { text = "${note.durationMs / 1000}s • ${note.hops} hops"; textSize = 13f },
+            val hoursLeft = ((note.createdAtMs + VoiceNoteStore.RETENTION_MS - System.currentTimeMillis()).coerceAtLeast(0) / 3_600_000L)
+            row.addView(TextView(this).apply { text = "${note.durationMs / 1000}s • ${note.hops} hops • ${hoursLeft}h left"; textSize = 13f },
                 LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(Button(this).apply { text = "Play"; setOnClickListener { player.play(note.oggOpus) } })
             row.addView(Button(this).apply { text = "Delete"; setOnClickListener { voiceStore.delete(note.id); refreshVoicemail() } })
