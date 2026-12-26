@@ -26,5 +26,14 @@ jobs:
         run: gradle -p android-launcher testDebugUnitTest
       - name: Android lint
         run: gradle -p android-launcher lintDebug
+      - name: Print Android lint report
+        if: always()
+        run: |
+          REPORT="android-launcher/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [ -f "$REPORT" ]; then
+            cat "$REPORT"
+          else
+            echo "Lint text report was not generated."
+          fi
       - name: Assemble debug APK
         run: gradle -p android-launcher assembleDebug
