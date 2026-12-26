@@ -77,7 +77,7 @@ class WifiAwareTransport(
 
     override fun send(rawPacket: ByteArray): TransportSendResult {
         check(running.get()) { "Wi-Fi Aware transport is not running" }
-        val deviceLimit = manager?.maxServiceSpecificInfoLength ?: MAX_MESSAGE_BYTES
+        val deviceLimit = manager?.characteristics?.maxServiceSpecificInfoLength ?: MAX_MESSAGE_BYTES
         val effectiveLimit = minOf(MAX_MESSAGE_BYTES, deviceLimit)
         require(rawPacket.size in MeshPacket.HEADER_SIZE..effectiveLimit) {
             "Wi-Fi Aware follow-up message must be ${MeshPacket.HEADER_SIZE}..$effectiveLimit bytes on this device"
@@ -195,7 +195,7 @@ class WifiAwareTransport(
 
     private fun deliver(message: ByteArray) {
         if (!running.get()) return
-        val deviceLimit = manager?.maxServiceSpecificInfoLength ?: MAX_MESSAGE_BYTES
+        val deviceLimit = manager?.characteristics?.maxServiceSpecificInfoLength ?: MAX_MESSAGE_BYTES
         val effectiveLimit = minOf(MAX_MESSAGE_BYTES, deviceLimit)
         if (message.size !in MeshPacket.HEADER_SIZE..effectiveLimit) {
             reportError(IllegalArgumentException("Rejected Wi-Fi Aware message of ${message.size} bytes; device limit is $effectiveLimit"))
