@@ -103,7 +103,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
             required += Manifest.permission.BLUETOOTH_CONNECT
         }
         if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT <= 32) required += Manifest.permission.ACCESS_FINE_LOCATION
-        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT >= 33) required += Manifest.permission.NEARBY_WIFI_DEVICES
+        if (awareEnabled && Build.VERSION.SDK_INT >= 33) required += Manifest.permission.NEARBY_WIFI_DEVICES
         val missing = required.distinct().filter { app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) {
             emit(PhoneMeshEvent.Status("Waiting for nearby-device permissions"))

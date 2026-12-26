@@ -19,7 +19,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
@@ -540,7 +539,7 @@ class LauncherActivity : Activity() {
             permissions += Manifest.permission.BLUETOOTH_CONNECT
         }
         if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT <= 32) permissions += Manifest.permission.ACCESS_FINE_LOCATION
-        if ((nearbyEnabled || awareEnabled) && Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.NEARBY_WIFI_DEVICES
+        if (awareEnabled && Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.NEARBY_WIFI_DEVICES
         return permissions.distinct().toTypedArray()
     }
 
@@ -582,7 +581,6 @@ class LauncherActivity : Activity() {
     companion object {
         private const val REQUEST_TRANSPORT_PERMISSIONS = 4102
         private const val REQUEST_AUDIO_PERMISSION = 4103
-        private const val REQUEST_NOTIFICATION_PERMISSION = 4104
         private const val REQUEST_QR_IMAGE = 4105
     }
 }
