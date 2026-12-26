@@ -24,7 +24,7 @@ The payload follows immediately after byte 15. The decoder requires the datagram
 - The ingress transport is excluded from relay egress.
 - Egress failures are returned per transport; one failed egress does not prevent attempts on other transports.
 - `MeshTransport`: opaque raw-byte interface with explicit asynchronous transport-error reporting.
-- `UdpLanTransport`: configured-peer UDP transport, startup rollback on bind failure, atomic peer-list replacement, datagram-size enforcement, and send failure aggregation.
+- `UdpLanTransport`: configured-peer UDP transport, startup rollback on bind failure, atomic peer-list replacement, datagram-size enforcement, and per-destination send outcomes.
 - Minimal native launcher and Android unit tests.
 
 ## Not implemented / not verified
