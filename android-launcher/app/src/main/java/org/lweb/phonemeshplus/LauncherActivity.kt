@@ -4,14 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
-import android.view.MotionEvent
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.ImageView
@@ -19,6 +20,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
 import org.lweb.phonemeshplus.security.ContactQr
 import org.lweb.phonemeshplus.security.ContactStore
 import org.lweb.phonemeshplus.security.IdentityKeys
@@ -56,7 +60,6 @@ class LauncherActivity : Activity() {
         refreshContacts()
         refreshVoicemail()
         handleJoinIntent(intent)
-        startTransportsWhenPermitted()
         if (!getSharedPreferences("phonemesh_tutorial", MODE_PRIVATE).getBoolean("complete", false)) showTutorialStep(0)
     }
 
@@ -106,10 +109,15 @@ class LauncherActivity : Activity() {
             setOnClickListener { showMyContactQr() }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(Button(this).apply {
+            text = "Add QR"
+            setOnClickListener { chooseContactQrImage() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(Button(this).apply {
             text = "Pair nearby"
             setOnClickListener {
+                startTransportsWhenPermitted()
                 sendExecutor.execute { runtime.sendContactIntroduction() }
-                status.text = "Exchanging signed contact cards with nearby peers"
+                status.text = "Starting nearby pairing…"
             }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(Button(this).apply {
@@ -117,6 +125,10 @@ class LauncherActivity : Activity() {
             setOnClickListener { showSkinEditor() }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
+        root.addView(Button(this).apply {
+            text = "Enable mesh transports"
+            setOnClickListener { startTransportsWhenPermitted() }
+        })
         root.addView(Button(this).apply {
             text = "Diagnostics / world test"
             setOnClickListener { showDiagnostics() }
@@ -138,43 +150,48 @@ class LauncherActivity : Activity() {
         root.addView(ScrollView(this).apply { addView(contactList) }, LinearLayout.LayoutParams(-1, 110))
 
         val recordButton = Button(this).apply {
-            text = "Hold to record voice note"
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        if (!hasRecordPermission()) {
-                            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_PERMISSION)
-                            return@setOnTouchListener true
-                        }
-                        if (selectedRecipients.isEmpty()) {
-                            status.text = "Select an approved contact before recording"
-                            return@setOnTouchListener true
-                        }
-                        try { recorder.start(); recording = true; text = "Release to send voice note"; status.text = "Recording • up to 15 seconds" }
-                        catch (error: Exception) { status.text = "Microphone unavailable • ${error.message}" }
-                        true
+            text = "Tap to record voice note"
+            setOnClickListener {
+                if (!recording) {
+                    if (!hasRecordPermission()) {
+                        status.text = "PhoneMesh needs microphone access only to record a voice note."
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_PERMISSION)
+                        return@setOnClickListener
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (recording) {
-                            recording = false
-                            text = "Hold to record voice note"
+                    if (selectedRecipients.isEmpty()) {
+                        status.text = "Add and select a trusted contact before recording."
+                        return@setOnClickListener
+                    }
+                    try {
+                        recorder.start()
+                        recording = true
+                        text = "Tap to send voice note"
+                        status.text = "Recording • tap again to finish and send"
+                    } catch (error: Exception) {
+                        recording = false
+                        text = "Tap to record voice note"
+                        status.text = "Microphone could not start • ${error.message}"
+                    }
+                } else {
+                    recording = false
+                    text = "Tap to record voice note"
+                    try {
+                        val note = recorder.stop()
+                        val recipients = selectedRecipients.toSet()
+                        status.text = "Preparing encrypted voice note…"
+                        sendExecutor.execute {
                             try {
-                                val note = recorder.stop()
-                                sendExecutor.execute {
-                                    try {
-                                        val queued = runtime.sendVoice(note, selectedRecipients)
-                                        runOnUiThread {
-                                            status.text = if (queued > 0) "Encrypted voice note queued for $queued contact(s) • awaiting delivery receipt" else "Select a trusted contact before recording"
-                                        }
-                                    } catch (error: Exception) {
-                                        runOnUiThread { status.text = "Voice note not queued • ${error.message}" }
-                                    }
+                                val queued = runtime.sendVoice(note, recipients)
+                                runOnUiThread {
+                                    status.text = if (queued > 0) "Voice note queued for $queued contact(s)" else "No selected trusted recipients; voice note was not sent."
                                 }
-                            } catch (error: Exception) { status.text = "Voice note not created • ${error.message}" }
+                            } catch (error: Exception) {
+                                runOnUiThread { status.text = "Voice note not queued • ${error.message}" }
+                            }
                         }
-                        true
+                    } catch (error: Exception) {
+                        status.text = "Voice note could not be finalized • ${error.message}"
                     }
-                    else -> true
                 }
             }
         }
@@ -386,13 +403,7 @@ class LauncherActivity : Activity() {
             addView(TextView(this@LauncherActivity).apply { text = "Scan to add $alias"; textSize = 13f })
         }
         AlertDialog.Builder(this).setTitle("Your PhoneMesh contact card").setView(content)
-            .setNeutralButton("Share link") { _, _ ->
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, uri)
-                }
-                startActivity(Intent.createChooser(share, "Share PhoneMesh contact"))
-            }
+            .setNeutralButton("Share QR image") { _, _ -> shareContactQr(bitmap, uri) }
             .setPositiveButton("Close", null).show()
     }
 
@@ -404,9 +415,8 @@ class LauncherActivity : Activity() {
                 status.text = "This QR code belongs to this device"
                 return
             }
-            runtime.addTrustedContact(contact)
-            refreshContacts()
-            status.text = "Contact added from signed QR • ${contact.alias}"
+            contacts.savePending(contact)
+            promptForNearbyContact(contact)
         } catch (error: Exception) {
             status.text = "Contact QR rejected • ${error.message ?: "invalid artifact"}"
         }
@@ -416,6 +426,52 @@ class LauncherActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleJoinIntent(intent)
+    }
+
+    private fun chooseContactQrImage() {
+        val pick = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+        startActivityForResult(Intent.createChooser(pick, "Choose a PhoneMesh QR image"), REQUEST_QR_IMAGE)
+    }
+
+    @Deprecated("Legacy activity result used for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_QR_IMAGE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val bitmap = contentResolver.openInputStream(uri).use { input ->
+                requireNotNull(input) { "Could not open selected image" }
+                BitmapFactory.decodeStream(input) ?: error("Selected file is not a readable image")
+            }
+            val joinUri = ContactQr.decodeJoinUri(bitmap)
+            val contact = ContactQr.parseJoinUri(joinUri)
+            require(!MessageDigest.isEqual(contact.nodeHash, identity.nodeHash())) { "This is your own contact QR" }
+            contacts.savePending(contact)
+            promptForNearbyContact(contact)
+        } catch (error: Exception) {
+            status.text = "Could not import contact QR • ${error.message ?: "unsupported image"}"
+        }
+    }
+
+    private fun shareContactQr(bitmap: android.graphics.Bitmap, joinUri: String) {
+        try {
+            val directory = File(cacheDir, "shared-contact").apply { mkdirs() }
+            val image = File(directory, "phonemesh-contact.png")
+            FileOutputStream(image).use { out ->
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) { "Could not encode QR image" }
+            }
+            val contentUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", image)
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_TEXT, joinUri)
+                clipData = ClipData.newUri(contentResolver, "PhoneMesh contact QR", contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(share, "Share PhoneMesh contact QR"))
+        } catch (error: Exception) {
+            status.text = "QR could not be shared • ${error.message}"
+        }
     }
 
     private fun refreshContacts() {
@@ -492,9 +548,6 @@ class LauncherActivity : Activity() {
             requestPermissions(missing.toTypedArray(), REQUEST_TRANSPORT_PERMISSIONS)
             return
         }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATION_PERMISSION)
-        }
         try {
             val serviceIntent = Intent(this, PhoneMeshService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
@@ -510,8 +563,9 @@ class LauncherActivity : Activity() {
         if (requestCode == REQUEST_TRANSPORT_PERMISSIONS && requiredTransportPermissions().all {
                 checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
             }) startTransportsWhenPermitted()
-        if (requestCode == REQUEST_AUDIO_PERMISSION && hasRecordPermission()) {
-            Toast.makeText(this, "Microphone permission granted. Hold the record button to begin.", Toast.LENGTH_SHORT).show()
+        if (requestCode == REQUEST_AUDIO_PERMISSION) {
+            status.text = if (hasRecordPermission()) "Microphone ready. Tap the voice button to start recording."
+            else "Microphone access was not granted. Voice recording is unavailable until you allow it."
         }
     }
 
@@ -526,5 +580,6 @@ class LauncherActivity : Activity() {
         private const val REQUEST_TRANSPORT_PERMISSIONS = 4102
         private const val REQUEST_AUDIO_PERMISSION = 4103
         private const val REQUEST_NOTIFICATION_PERMISSION = 4104
+        private const val REQUEST_QR_IMAGE = 4105
     }
 }

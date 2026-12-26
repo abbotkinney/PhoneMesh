@@ -2,6 +2,10 @@ package org.lweb.phonemeshplus.security
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import android.net.Uri
 import android.util.Base64
 import com.google.zxing.BarcodeFormat
@@ -22,6 +26,14 @@ object ContactQr {
                 bitmap.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
             }
         }
+    }
+
+    fun decodeJoinUri(bitmap: Bitmap): Uri {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+        val decoded = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)))
+        return Uri.parse(decoded.text)
     }
 
     fun parseJoinUri(uri: Uri): VerifiedContact {

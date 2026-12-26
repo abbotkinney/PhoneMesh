@@ -78,7 +78,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
         router = HopRouter(
             onLocalPacket = ::handleIncomingPacket,
             onReceiveResult = { transportId, result -> emit(PhoneMeshEvent.Status("$transportId • ${result.status}")) },
-            trafficBudget = TrafficBudget(persistence = trafficBudgetStore, wallClock = { SystemClock.elapsedRealtime() }),
+            trafficBudget = TrafficBudget(persistence = trafficBudgetStore, wallClock = { System.currentTimeMillis() }),
             onTransportError = { transportId, error -> emit(PhoneMeshEvent.Status("$transportId error • ${error.message ?: error.javaClass.simpleName}")) },
             onRelayDeferred = ::queueDeferredRelay,
             onDiagnosticEvent = diagnostics::append,
@@ -225,6 +225,10 @@ class PhoneMeshRuntime private constructor(context: Context) {
     }
 
     fun addTrustedContact(contact: VerifiedContact) = contacts.saveTrusted(contact)
+    fun addPendingContact(contact: VerifiedContact) {
+        contacts.savePending(contact)
+        emit(PhoneMeshEvent.ContactPending(contact))
+    }
     fun trustedContacts() = contacts.trustedContacts()
     fun voicemailNotes() = voiceStore.list()
     fun deleteVoicemail(id: UUID) { voiceStore.delete(id) }
