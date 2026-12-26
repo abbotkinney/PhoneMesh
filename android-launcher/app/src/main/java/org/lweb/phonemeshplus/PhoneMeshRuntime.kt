@@ -8,7 +8,6 @@ import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Handler
-import android.os.SystemClock
 import android.os.Looper
 import android.os.Build
 import org.lweb.phonemeshplus.mesh.HopRouter
@@ -150,7 +149,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
     private fun newHeartbeatExecutor(): ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "PhoneMesh-heartbeat").apply { isDaemon = true } }
 
-    fun isTransportEnabled(transportId: String): Boolean = transportPrefs.getBoolean(transportId, true)
+    fun isTransportEnabled(transportId: String): Boolean = transportPrefs.getBoolean(transportId, transportId == "google-nearby")
 
     fun activeTransportIds(): List<String> = transportManager.activeTransportIds()
 
