@@ -38,6 +38,7 @@ class HopRouter(
     private val transports = LinkedHashMap<String, MeshTransport>()
     private val seenLock = Any()
     private val seen = LinkedHashMap<Long, Boolean>(minOf(dedupCapacity, 1024), 0.75f, true)
+    private enum class Admission { ACCEPTED, COMPLETED_DUPLICATE, IN_FLIGHT_DUPLICATE, CAPACITY_EXCEEDED }
 
     init { require(dedupCapacity > 0) }
 
@@ -132,19 +133,25 @@ class HopRouter(
         }
         val admission = synchronized(seenLock) {
             if (seen.containsKey(packet.packetId)) {
-                seen[packet.packetId]
-                ReceiveStatus.DUPLICATE
+                if (seen[packet.packetId] == true) Admission.COMPLETED_DUPLICATE else Admission.IN_FLIGHT_DUPLICATE
             } else {
                 if (seen.size >= dedupCapacity) {
                     val completed = seen.entries.firstOrNull { it.value }
-                    if (completed == null) return ReceiveResult(ReceiveStatus.DEDUP_CAPACITY_EXCEEDED)
-                    seen.remove(completed.key)
+                    if (completed == null) Admission.CAPACITY_EXCEEDED
+                    else {
+                        seen.remove(completed.key)
+                        seen[packet.packetId] = false
+                        Admission.ACCEPTED
+                    }
+                } else {
+                    seen[packet.packetId] = false
+                    Admission.ACCEPTED
                 }
-                seen[packet.packetId] = false
-                null
             }
         }
-        if (admission == ReceiveStatus.DUPLICATE) {
+        if (admission == Admission.CAPACITY_EXCEEDED) return ReceiveResult(ReceiveStatus.DEDUP_CAPACITY_EXCEEDED)
+        if (admission == Admission.IN_FLIGHT_DUPLICATE) return ReceiveResult(ReceiveStatus.DUPLICATE)
+        if (admission == Admission.COMPLETED_DUPLICATE) {
             try { onDuplicatePacket(packet) } catch (error: Exception) { onTransportError("duplicate", error) }
             if (packet.ttl > 1 && packet.hopCount < 255 && onRelayDeferred != null) {
                 try { onRelayDeferred.invoke(packet.forwardedCopy()) } catch (error: Exception) {

@@ -205,6 +205,12 @@ class PhoneMeshRuntime private constructor(context: Context) {
 
     @Synchronized fun rotateIdentity(): String {
         identity = IdentityVault(app).rotate()
+        if (transportManager.activeTransportIds().contains("android-wifi-aware")) {
+            runCatching {
+                transportManager.detach("android-wifi-aware")
+                transportManager.attach(WifiAwareTransport(app, localNodeHash = identity.nodeHash()))
+            }.onFailure { emit(PhoneMeshEvent.Status("Identity rotated; Wi-Fi Aware restart failed • ${it.message}")) }
+        }
         sendContactIntroduction()
         val hash = identity.nodeHash().hex()
         emit(PhoneMeshEvent.Status("Identity rotated. Share the new contact QR and ask contacts to approve the new safety code."))
