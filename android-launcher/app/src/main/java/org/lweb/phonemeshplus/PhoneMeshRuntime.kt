@@ -80,7 +80,8 @@ class PhoneMeshRuntime private constructor(context: Context) {
             trafficBudget = TrafficBudget(persistence = trafficBudgetStore, wallClock = { SystemClock.elapsedRealtime() }),
             onTransportError = { transportId, error -> emit(PhoneMeshEvent.Status("$transportId error • ${error.message ?: error.javaClass.simpleName}")) },
             onRelayDeferred = ::queueDeferredRelay,
-            onDiagnosticEvent = diagnostics::append
+            onDiagnosticEvent = diagnostics::append,
+            onDuplicatePacket = ::handleDuplicatePacket
         )
         transportManager = PhoneMeshTransportManager(router)
         queueDispatcher = MeshQueueDispatcher(queueStore, router)
@@ -252,6 +253,37 @@ class PhoneMeshRuntime private constructor(context: Context) {
                 emit(PhoneMeshEvent.SosReceived(sender.alias, sos.message, packet.hopCount))
             }.onFailure { emit(PhoneMeshEvent.Status("Rejected unauthenticated SOS packet")) }
 
+            else -> Unit
+        }
+    }
+
+
+    private fun handleDuplicatePacket(packet: MeshPacket) {
+        when (packet.type) {
+            PacketType.OPUS_VOICE -> runCatching {
+                val destination = SecureVoicePacket.recipientHash(packet)
+                if (!MessageDigest.isEqual(destination, identity.nodeHash())) return
+                val senderHash = SecureVoicePacket.senderHash(packet)
+                val sender = contacts.find(senderHash) ?: return
+                if (!sender.trusted) return
+                val messageId = SecureVoicePacket.messageId(packet)
+                queueDispatcher.enqueue(
+                    DeliveryAck.create(messageId, identity, senderHash), QueueKind.ACK,
+                    messageId.toString(), senderHash.hex()
+                )
+            }
+            PacketType.SOS -> runCatching {
+                val destination = SecureSosPacket.recipientHash(packet)
+                if (!MessageDigest.isEqual(destination, identity.nodeHash())) return
+                val senderHash = SecureSosPacket.senderHash(packet)
+                val sender = contacts.find(senderHash) ?: return
+                if (!sender.trusted) return
+                val messageId = SecureSosPacket.messageId(packet)
+                queueDispatcher.enqueue(
+                    DeliveryAck.create(messageId, identity, senderHash), QueueKind.ACK,
+                    messageId.toString(), senderHash.hex()
+                )
+            }
             else -> Unit
         }
     }

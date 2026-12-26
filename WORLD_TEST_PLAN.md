@@ -38,8 +38,8 @@ Pass only if C plays the note and A receives the signed receipt while the direct
 ## B1 — 32 KiB / 20-second traffic budget
 1. Use at least two phones and enable only one transport at a time.
 2. Send a sequence of voice notes and other permitted packets so the combined traffic attempts to exceed the budget.
-3. Export logs and use the individual tx_copy and relay_tx_copy events. Each event represents one PhoneMesh packet copy charged before transport send.
-4. On each phone, sort tx_copy and relay_tx_copy events by elapsed_realtime_ns. For every rolling 20-second interval, sum byteCount. The sum must never exceed 32,768 bytes.
+3. Export logs and use individual tx_copy events. Each event represents one PhoneMesh packet copy charged before transport send. The runtime queues relays through the background dispatcher, so relay copies also appear as tx_copy.
+4. On each phone, sort tx_copy events by elapsed_realtime_ns. For every rolling 20-second interval, sum byteCount. The sum must never exceed 32,768 bytes. Do not count the summary tx events; they are not additional charges.
 5. Confirm every complete encoded PhoneMesh packet is at most 32,768 bytes.
 Note: this is the PhoneMesh packet-byte budget at the app transport boundary. Android/Google SDK framing and radio-layer retransmissions are not exposed to the app and are not included.
 

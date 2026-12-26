@@ -24,8 +24,9 @@ class HopRouter(
     private val onTransportError: (String, Throwable) -> Unit,
     private val dedupCapacity: Int = DEFAULT_DEDUP_CAPACITY,
     private val trafficBudget: TrafficBudget = TrafficBudget(),
-    private val onRelayDeferred: (MeshPacket) -> Unit = {},
-    private val onDiagnosticEvent: (PacketDiagnostic) -> Unit = {}
+    private val onRelayDeferred: ((MeshPacket) -> Unit)? = null,
+    private val onDiagnosticEvent: (PacketDiagnostic) -> Unit = {},
+    private val onDuplicatePacket: (MeshPacket) -> Unit = {}
 ) {
     enum class ReceiveStatus { DELIVERED, RELAYED, PARTIALLY_RELAYED, RELAY_FAILED, DUPLICATE, INVALID, LOCAL_DELIVERY_FAILED, DEDUP_CAPACITY_EXCEEDED }
     data class ReceiveResult(val status: ReceiveStatus, val relayedOn: List<String> = emptyList(), val failedOn: Map<String, String> = emptyMap(), val error: String? = null)
@@ -144,8 +145,9 @@ class HopRouter(
             }
         }
         if (admission == ReceiveStatus.DUPLICATE) {
-            if (packet.ttl > 1 && packet.hopCount < 255) {
-                try { onRelayDeferred(packet.forwardedCopy()) } catch (error: Exception) {
+            try { onDuplicatePacket(packet) } catch (error: Exception) { onTransportError("duplicate", error) }
+            if (packet.ttl > 1 && packet.hopCount < 255 && onRelayDeferred != null) {
+                try { onRelayDeferred.invoke(packet.forwardedCopy()) } catch (error: Exception) {
                     onTransportError("relay-queue", error)
                 }
             }
@@ -159,6 +161,15 @@ class HopRouter(
         if (packet.ttl <= 1 || packet.hopCount == 255) return ReceiveResult(ReceiveStatus.DELIVERED)
 
         val forwardedPacket = packet.forwardedCopy()
+        if (onRelayDeferred != null) {
+            return try {
+                onRelayDeferred.invoke(forwardedPacket)
+                ReceiveResult(ReceiveStatus.RELAY_QUEUED)
+            } catch (error: Exception) {
+                onTransportError("relay-queue", error)
+                ReceiveResult(ReceiveStatus.RELAY_FAILED, error = error.message ?: "Relay queue insertion failed")
+            }
+        }
         val relayBytes = forwardedPacket.encode()
         val egress = synchronized(transportsLock) { transports.values.filter { it.transportId != ingressTransportId } }
         val relayed = mutableListOf<String>()
@@ -189,11 +200,7 @@ class HopRouter(
             failed.isNotEmpty() -> ReceiveStatus.RELAY_FAILED
             else -> ReceiveStatus.DELIVERED
         }
-        if (relayed.isEmpty()) {
-            try { onRelayDeferred(forwardedPacket) } catch (error: Exception) {
-                onTransportError("relay-queue", error)
-            }
-        }
+        if (relayed.isEmpty()) return ReceiveResult(ReceiveStatus.RELAY_FAILED, failedOn = failed, error = "No egress transport accepted the relay")
         return ReceiveResult(status, relayedOn = relayed, failedOn = failed)
     }
 
