@@ -22,20 +22,28 @@ enum class PacketType(val wireValue: Int) {
  * Offsets: magic[0..1], ttl[2], hopCount[3], type[4], packetId[5..12],
  * payloadLength[13..14] (big endian), flags[15].
  *
- * This header provides routing and duplicate suppression, not authentication.
+ * Payload bytes are defensively copied on construction and access. This header
+ * provides routing and duplicate suppression, not authentication.
  */
-data class MeshPacket(
+class MeshPacket(
     val ttl: Int,
     val hopCount: Int,
     val type: PacketType,
     val packetId: Long,
-    val payload: ByteArray,
+    payload: ByteArray,
     val flags: Int = 0
 ) {
+    private val payloadBytes = payload.copyOf()
+    val payload: ByteArray
+        get() = payloadBytes.copyOf()
+
+    val payloadSize: Int
+        get() = payloadBytes.size
+
     init {
         require(ttl in 1..255) { "TTL must be 1..255" }
         require(hopCount in 0..255) { "Hop count must be 0..255" }
-        require(payload.size <= MAX_PAYLOAD_BYTES) { "Payload exceeds 16-bit length" }
+        require(payloadBytes.size <= MAX_PAYLOAD_BYTES) { "Payload exceeds 16-bit length" }
         require(flags in 0..255) { "Flags must be an unsigned byte" }
     }
 
@@ -44,7 +52,11 @@ data class MeshPacket(
     fun forwardedCopy(): MeshPacket {
         require(ttl > 1) { "Packet has no remaining relay TTL" }
         require(hopCount < 255) { "Hop count cannot be incremented" }
-        return copy(ttl = ttl - 1, hopCount = hopCount + 1)
+        return MeshPacket(ttl - 1, hopCount + 1, type, packetId, payloadBytes, flags)
+    }
+
+    internal fun writePayloadTo(output: ByteBuffer) {
+        output.put(payloadBytes)
     }
 
     companion object {
@@ -62,7 +74,7 @@ data class MeshPacket(
             hopCount = 0,
             type = type,
             packetId = random.nextLong(),
-            payload = payload.copyOf(),
+            payload = payload,
             flags = flags
         )
     }
@@ -73,7 +85,7 @@ object MeshPacketCodec {
     private const val MAGIC_1 = 0x4D
 
     fun encode(packet: MeshPacket): ByteArray {
-        val output = ByteBuffer.allocate(MeshPacket.HEADER_SIZE + packet.payload.size)
+        val output = ByteBuffer.allocate(MeshPacket.HEADER_SIZE + packet.payloadSize)
             .order(ByteOrder.BIG_ENDIAN)
         output.put(MAGIC_0.toByte())
         output.put(MAGIC_1.toByte())
@@ -81,9 +93,9 @@ object MeshPacketCodec {
         output.put(packet.hopCount.toByte())
         output.put(packet.type.wireValue.toByte())
         output.putLong(packet.packetId)
-        output.putShort(packet.payload.size.toShort())
+        output.putShort(packet.payloadSize.toShort())
         output.put(packet.flags.toByte())
-        output.put(packet.payload)
+        packet.writePayloadTo(output)
         return output.array()
     }
 

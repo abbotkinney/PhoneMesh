@@ -3,22 +3,59 @@ package org.lweb.phonemeshplus.mesh
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class HopRouterTest {
-    private class FakeTransport(override val transportId: String) : MeshTransport {
+    private class FakeTransport(
+        override val transportId: String,
+        private val startFailure: RuntimeException? = null
+    ) : MeshTransport {
         val sent = mutableListOf<ByteArray>()
+        var closed = false
         private var callback: ((ByteArray) -> Unit)? = null
-        override fun start(onRawPacketReceived: (ByteArray) -> Unit) { callback = onRawPacketReceived }
-        override fun send(rawPacket: ByteArray) { sent += rawPacket.copyOf() }
-        override fun close() { callback = null }
+        private var errorCallback: ((Throwable) -> Unit)? = null
+
+        override fun start(
+            onRawPacketReceived: (ByteArray) -> Unit,
+            onTransportError: (Throwable) -> Unit
+        ) {
+            startFailure?.let { throw it }
+            callback = onRawPacketReceived
+            errorCallback = onTransportError
+        }
+
+        override fun send(rawPacket: ByteArray) {
+            sent += rawPacket.copyOf()
+        }
+
+        override fun close() {
+            closed = true
+            callback = null
+        }
+
         fun inject(raw: ByteArray) { callback?.invoke(raw) }
+        fun fail(error: Throwable) { errorCallback?.invoke(error) }
     }
+
+    private fun router(
+        delivered: MutableList<MeshPacket> = mutableListOf(),
+        errors: MutableList<Pair<String, Throwable>> = mutableListOf(),
+        results: MutableList<Pair<String, HopRouter.ReceiveResult>> = mutableListOf()
+    ) = HopRouter(
+        onLocalPacket = delivered::add,
+        onReceiveResult = { id, result -> results += id to result },
+        onTransportError = { id, error -> errors += id to error }
+    )
 
     @Test
     fun deliversAndRelaysOnEveryTransportExceptIngress() {
         val delivered = mutableListOf<MeshPacket>()
-        val router = HopRouter(onLocalPacket = delivered::add)
+        val router = router(delivered)
         val ble = FakeTransport("ble")
         val udp = FakeTransport("udp")
         val usb = FakeTransport("usb")
@@ -48,7 +85,7 @@ class HopRouterTest {
     @Test
     fun duplicatePacketIsNotDeliveredOrRelayedTwice() {
         val delivered = mutableListOf<MeshPacket>()
-        val router = HopRouter(onLocalPacket = delivered::add)
+        val router = router(delivered)
         val udp = FakeTransport("udp")
         router.attach(udp)
         val raw = MeshPacket.create(PacketType.TEXT, byteArrayOf(1)).encode()
@@ -61,7 +98,7 @@ class HopRouterTest {
 
     @Test
     fun ttlOneIsDeliveredButNotRelayed() {
-        val router = HopRouter(onLocalPacket = {})
+        val router = router()
         val udp = FakeTransport("udp")
         router.attach(udp)
         val packet = MeshPacket(
@@ -74,8 +111,125 @@ class HopRouterTest {
     }
 
     @Test
+    fun failedEgressIsReportedAndDoesNotPreventOtherTransports() {
+        val delivered = mutableListOf<MeshPacket>()
+        val router = router(delivered)
+        val failed = object : FakeTransport("failed") {
+            override fun send(rawPacket: ByteArray) { throw IllegalStateException("radio unavailable") }
+        }
+        val working = FakeTransport("working")
+        router.attach(failed)
+        router.attach(working)
+
+        val result = router.receive(
+            MeshPacket(3, 0, PacketType.TEXT, 8L, byteArrayOf(9)).encode()
+        )
+
+        assertEquals(HopRouter.ReceiveStatus.PARTIALLY_RELAYED, result.status)
+        assertEquals(listOf("working"), result.relayedOn)
+        assertEquals("radio unavailable", result.failedOn["failed"])
+        assertEquals(1, working.sent.size)
+        assertEquals(1, delivered.size)
+    }
+
+    @Test
+    fun allEgressFailuresAreVisible() {
+        val router = router()
+        val failed = object : FakeTransport("failed") {
+            override fun send(rawPacket: ByteArray) { throw IllegalStateException("no route") }
+        }
+        router.attach(failed)
+        val result = router.receive(MeshPacket(2, 0, PacketType.TEXT, 9L, byteArrayOf()).encode())
+        assertEquals(HopRouter.ReceiveStatus.RELAY_FAILED, result.status)
+        assertEquals("no route", result.failedOn["failed"])
+    }
+
+    @Test
+    fun localDeliveryFailureDoesNotPermanentlyPoisonDeduplication() {
+        var shouldFail = true
+        var deliveries = 0
+        val router = HopRouter(
+            onLocalPacket = {
+                deliveries++
+                if (shouldFail) throw IllegalStateException("storage full")
+            },
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> }
+        )
+        val raw = MeshPacket(2, 0, PacketType.TEXT, 10L, byteArrayOf()).encode()
+
+        assertEquals(HopRouter.ReceiveStatus.LOCAL_DELIVERY_FAILED, router.receive(raw).status)
+        shouldFail = false
+        assertEquals(HopRouter.ReceiveStatus.DELIVERED, router.receive(raw).status)
+        assertEquals(2, deliveries)
+    }
+
+    @Test
+    fun attachFailureClosesAndUnregistersTransport() {
+        val router = router()
+        val transport = FakeTransport("broken", IllegalStateException("start failed"))
+        assertThrows(IllegalStateException::class.java) { router.attach(transport) }
+        assertTrue(transport.closed)
+        assertTrue(router.activeTransportIds().isEmpty())
+    }
+
+    @Test
+    fun duplicateTransportIdIsRejectedWithoutReplacingExistingTransport() {
+        val router = router()
+        val first = FakeTransport("same")
+        val second = FakeTransport("same")
+        router.attach(first)
+        assertThrows(IllegalArgumentException::class.java) { router.attach(second) }
+        assertEquals(listOf("same"), router.activeTransportIds())
+        assertFalse(first.closed)
+        assertFalse(second.closed)
+    }
+
+    @Test
+    fun transportErrorsAreForwarded() {
+        val errors = mutableListOf<Pair<String, Throwable>>()
+        val router = router(errors = errors)
+        val transport = FakeTransport("radio")
+        router.attach(transport)
+        val failure = IOException("radio reset")
+        transport.fail(failure)
+        assertEquals("radio", errors.single().first)
+        assertEquals(failure, errors.single().second)
+    }
+
+    @Test
+    fun duplicatePacketIsDeliveredOnlyOnceUnderConcurrency() {
+        val deliveries = AtomicInteger()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val router = HopRouter(
+            onLocalPacket = {
+                deliveries.incrementAndGet()
+                entered.countDown()
+                check(release.await(2, TimeUnit.SECONDS))
+            },
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> }
+        )
+        val raw = MeshPacket(2, 0, PacketType.TEXT, 11L, byteArrayOf()).encode()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit<HopRouter.ReceiveResult> { router.receive(raw) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val second = pool.submit<HopRouter.ReceiveResult> { router.receive(raw) }
+            assertEquals(HopRouter.ReceiveStatus.DUPLICATE, second.get(2, TimeUnit.SECONDS).status)
+            release.countDown()
+            assertEquals(HopRouter.ReceiveStatus.DELIVERED, first.get(2, TimeUnit.SECONDS).status)
+            assertEquals(1, deliveries.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun dedupCacheIsBounded() {
-        val router = HopRouter(onLocalPacket = {}, dedupCapacity = 2)
+        val router = router()
         for (id in 1L..3L) {
             router.receive(MeshPacket(2, 0, PacketType.TEXT, id, byteArrayOf()).encode())
         }

@@ -1,29 +1,35 @@
 package org.lweb.phonemeshplus.mesh
 
 import java.util.LinkedHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 class HopRouter(
     private val onLocalPacket: (MeshPacket) -> Unit,
+    private val onReceiveResult: (String, ReceiveResult) -> Unit,
+    private val onTransportError: (String, Throwable) -> Unit,
     private val dedupCapacity: Int = DEFAULT_DEDUP_CAPACITY
 ) {
     enum class ReceiveStatus {
         DELIVERED,
         RELAYED,
+        PARTIALLY_RELAYED,
+        RELAY_FAILED,
         DUPLICATE,
-        INVALID
+        INVALID,
+        LOCAL_DELIVERY_FAILED
     }
 
     data class ReceiveResult(
         val status: ReceiveStatus,
         val relayedOn: List<String> = emptyList(),
+        val failedOn: Map<String, String> = emptyMap(),
         val error: String? = null
     )
 
-    private val transports = CopyOnWriteArrayList<MeshTransport>()
+    private val transportsLock = Any()
+    private val transports = LinkedHashMap<String, MeshTransport>()
     private val seenLock = Any()
-    private val seen = object : LinkedHashMap<Long, Unit>(dedupCapacity + 1, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Unit>?): Boolean =
+    private val seen = object : LinkedHashMap<Long, Boolean>(dedupCapacity + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>?): Boolean =
             size > dedupCapacity
     }
 
@@ -31,17 +37,43 @@ class HopRouter(
         require(dedupCapacity > 0)
     }
 
+    /**
+     * Registration and start are serialized with detach so a transport cannot
+     * be closed and then accidentally started by a racing attach operation.
+     */
     fun attach(transport: MeshTransport) {
-        require(transports.none { it.transportId == transport.transportId }) {
-            "Duplicate transport id: ${transport.transportId}"
+        require(transport.transportId.isNotBlank()) { "Transport id must not be blank" }
+        synchronized(transportsLock) {
+            require(!transports.containsKey(transport.transportId)) {
+                "Duplicate transport id: ${transport.transportId}"
+            }
+            transports[transport.transportId] = transport
+            try {
+                transport.start(
+                    onRawPacketReceived = { raw ->
+                        val result = receive(raw, transport.transportId)
+                        onReceiveResult(transport.transportId, result)
+                    },
+                    onTransportError = { error ->
+                        onTransportError(transport.transportId, error)
+                    }
+                )
+            } catch (failure: Throwable) {
+                transports.remove(transport.transportId, transport)
+                try {
+                    transport.close()
+                } catch (closeFailure: Throwable) {
+                    failure.addSuppressed(closeFailure)
+                }
+                throw failure
+            }
         }
-        transports += transport
-        transport.start { raw -> receive(raw, transport.transportId) }
     }
 
     fun detach(transportId: String) {
-        val transport = transports.firstOrNull { it.transportId == transportId } ?: return
-        transports.remove(transport)
+        val transport = synchronized(transportsLock) {
+            transports.remove(transportId)
+        } ?: return
         transport.close()
     }
 
@@ -54,41 +86,65 @@ class HopRouter(
 
         val firstSeen = synchronized(seenLock) {
             if (seen.containsKey(packet.packetId)) {
+                // Refresh recency for a packet that is still in the bounded cache.
+                seen[packet.packetId]
                 false
             } else {
-                seen[packet.packetId] = Unit
+                seen[packet.packetId] = false // false means local delivery is in flight
                 true
             }
         }
         if (!firstSeen) return ReceiveResult(ReceiveStatus.DUPLICATE)
 
-        // Delivery is local-first. The app receives the original hop count.
-        onLocalPacket(packet)
+        try {
+            onLocalPacket(packet)
+        } catch (error: Exception) {
+            synchronized(seenLock) {
+                if (seen[packet.packetId] == false) seen.remove(packet.packetId)
+            }
+            return ReceiveResult(
+                ReceiveStatus.LOCAL_DELIVERY_FAILED,
+                error = error.message ?: error.javaClass.simpleName
+            )
+        }
+
+        synchronized(seenLock) {
+            // The entry may have been evicted while the local callback was running.
+            if (seen.containsKey(packet.packetId)) seen[packet.packetId] = true
+        }
 
         if (packet.ttl <= 1 || packet.hopCount == 255) {
             return ReceiveResult(ReceiveStatus.DELIVERED)
         }
 
         val relayBytes = packet.forwardedCopy().encode()
+        val egress = synchronized(transportsLock) {
+            transports.values.filter { it.transportId != ingressTransportId }
+        }
         val relayed = mutableListOf<String>()
-        for (transport in transports) {
-            if (transport.transportId == ingressTransportId) continue
+        val failed = linkedMapOf<String, String>()
+
+        for (transport in egress) {
             try {
                 transport.send(relayBytes.copyOf())
                 relayed += transport.transportId
-            } catch (_: Exception) {
-                // A failed egress does not prevent attempts on other transports.
+            } catch (error: Exception) {
+                failed[transport.transportId] =
+                    error.message ?: error.javaClass.simpleName
             }
         }
 
-        return if (relayed.isEmpty()) {
-            ReceiveResult(ReceiveStatus.DELIVERED)
-        } else {
-            ReceiveResult(ReceiveStatus.RELAYED, relayedOn = relayed)
+        val status = when {
+            failed.isEmpty() && relayed.isNotEmpty() -> ReceiveStatus.RELAYED
+            failed.isNotEmpty() && relayed.isNotEmpty() -> ReceiveStatus.PARTIALLY_RELAYED
+            failed.isNotEmpty() -> ReceiveStatus.RELAY_FAILED
+            else -> ReceiveStatus.DELIVERED
         }
+        return ReceiveResult(status, relayedOn = relayed, failedOn = failed)
     }
 
-    fun activeTransportIds(): List<String> = transports.map { it.transportId }
+    fun activeTransportIds(): List<String> =
+        synchronized(transportsLock) { transports.keys.toList() }
 
     companion object {
         const val DEFAULT_DEDUP_CAPACITY = 512

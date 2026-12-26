@@ -2,7 +2,7 @@ name: PhoneMesh Android CI
 
 on:
   push:
-    branches: [main, "feat/native-pm-hop-router"]
+    branches: [main, "feat/native-pm-hop-router", "fix/native-pm-router-hardening"]
   pull_request:
     branches: [main]
 

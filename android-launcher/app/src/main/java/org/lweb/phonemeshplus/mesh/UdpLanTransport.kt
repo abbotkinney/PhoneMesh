@@ -1,5 +1,6 @@
 package org.lweb.phonemeshplus.mesh
 
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
@@ -17,62 +18,154 @@ class UdpLanTransport(
     peers: Collection<InetSocketAddress>,
     private val maxDatagramBytes: Int = 65_507
 ) : MeshTransport {
-    private val destinations = CopyOnWriteArrayList(peers)
+    private val destinations = CopyOnWriteArrayList<InetSocketAddress>()
     private val running = AtomicBoolean(false)
+    private val lifecycleLock = Any()
     @Volatile private var socket: DatagramSocket? = null
     @Volatile private var receiver: Thread? = null
+
+    val isRunning: Boolean
+        get() = running.get()
 
     init {
         require(transportId.isNotBlank())
         require(bindPort in 1..65535)
         require(maxDatagramBytes in MeshPacket.HEADER_SIZE..65_507)
+        setPeers(peers)
     }
 
     fun setPeers(peers: Collection<InetSocketAddress>) {
+        val validated = peers.map { peer ->
+            require(!peer.isUnresolved) { "UDP peer must resolve: $peer" }
+            require(peer.port in 1..65535) { "UDP peer port must be 1..65535: $peer" }
+            peer
+        }.distinct()
         destinations.clear()
-        destinations.addAll(peers)
+        destinations.addAll(validated)
     }
 
-    override fun start(onRawPacketReceived: (ByteArray) -> Unit) {
-        if (!running.compareAndSet(false, true)) return
-        val datagramSocket = DatagramSocket(null).apply {
-            reuseAddress = true
-            bind(InetSocketAddress(bindPort))
-        }
-        socket = datagramSocket
-        receiver = Thread({
-            val buffer = ByteArray(maxDatagramBytes)
-            while (running.get()) {
-                try {
-                    val datagram = DatagramPacket(buffer, buffer.size)
-                    datagramSocket.receive(datagram)
-                    onRawPacketReceived(datagram.data.copyOfRange(
-                        datagram.offset, datagram.offset + datagram.length
-                    ))
-                } catch (error: SocketException) {
-                    if (running.get()) throw error
-                }
+    override fun start(
+        onRawPacketReceived: (ByteArray) -> Unit,
+        onTransportError: (Throwable) -> Unit
+    ) {
+        synchronized(lifecycleLock) {
+            check(!running.get()) { "UDP transport is already started" }
+            val datagramSocket = DatagramSocket(null)
+            try {
+                datagramSocket.reuseAddress = true
+                datagramSocket.bind(InetSocketAddress(bindPort))
+            } catch (failure: Throwable) {
+                datagramSocket.close()
+                throw failure
             }
-        }, "PhoneMesh-UDP-$transportId").apply {
-            isDaemon = true
-            start()
+
+            socket = datagramSocket
+            running.set(true)
+            val thread = Thread({
+                // One extra byte lets us detect truncation instead of accepting a
+                // silently truncated datagram as a valid complete packet.
+                val buffer = ByteArray(maxDatagramBytes + 1)
+                while (running.get()) {
+                    try {
+                        val datagram = DatagramPacket(buffer, buffer.size)
+                        datagramSocket.receive(datagram)
+                        if (datagram.length > maxDatagramBytes) {
+                            notifyError(
+                                onTransportError,
+                                IOException("Rejected UDP datagram larger than $maxDatagramBytes bytes")
+                            )
+                            continue
+                        }
+                        try {
+                            onRawPacketReceived(
+                                datagram.data.copyOfRange(
+                                    datagram.offset,
+                                    datagram.offset + datagram.length
+                                )
+                            )
+                        } catch (callbackFailure: Exception) {
+                            notifyError(onTransportError, callbackFailure)
+                        }
+                    } catch (error: SocketException) {
+                        if (running.get()) failTransport(datagramSocket, onTransportError, error)
+                        break
+                    } catch (error: IOException) {
+                        if (running.get()) failTransport(datagramSocket, onTransportError, error)
+                        break
+                    }
+                }
+            }, "PhoneMesh-UDP-$transportId").apply { isDaemon = true }
+
+            receiver = thread
+            try {
+                thread.start()
+            } catch (failure: Throwable) {
+                running.set(false)
+                socket = null
+                receiver = null
+                datagramSocket.close()
+                throw failure
+            }
         }
     }
 
     override fun send(rawPacket: ByteArray) {
         require(rawPacket.size in MeshPacket.HEADER_SIZE..maxDatagramBytes)
+        val packetSnapshot = rawPacket.copyOf()
         val datagramSocket = checkNotNull(socket) { "UDP transport is not started" }
-        for (peer in destinations) {
-            val datagram = DatagramPacket(rawPacket, rawPacket.size, peer)
-            datagramSocket.send(datagram)
+        check(running.get()) { "UDP transport is not running" }
+        val peers = destinations.toList()
+        check(peers.isNotEmpty()) { "No UDP peers configured" }
+
+        val failures = mutableListOf<Pair<InetSocketAddress, IOException>>()
+        for (peer in peers) {
+            try {
+                datagramSocket.send(DatagramPacket(packetSnapshot, packetSnapshot.size, peer))
+            } catch (error: IOException) {
+                failures += peer to error
+            }
+        }
+        if (failures.isNotEmpty()) {
+            val summary = IOException(
+                "UDP send failed for ${failures.size} of ${peers.size} configured peers"
+            )
+            failures.forEach { (peer, error) ->
+                summary.addSuppressed(IOException("Peer $peer: ${error.message}", error))
+            }
+            throw summary
         }
     }
 
     override fun close() {
+        synchronized(lifecycleLock) {
+            running.set(false)
+            socket?.close()
+            socket = null
+            receiver?.interrupt()
+            receiver = null
+        }
+    }
+
+    private fun failTransport(
+        failedSocket: DatagramSocket,
+        onTransportError: (Throwable) -> Unit,
+        error: Throwable
+    ) {
         running.set(false)
-        socket?.close()
-        socket = null
-        receiver?.interrupt()
-        receiver = null
+        failedSocket.close()
+        synchronized(lifecycleLock) {
+            if (socket === failedSocket) socket = null
+            if (receiver === Thread.currentThread()) receiver = null
+        }
+        notifyError(onTransportError, error)
+    }
+
+    private fun notifyError(handler: (Throwable) -> Unit, error: Throwable) {
+        try {
+            handler(error)
+        } catch (callbackFailure: Exception) {
+            Thread.currentThread().uncaughtExceptionHandler
+                ?.uncaughtException(Thread.currentThread(), callbackFailure)
+        }
     }
 }

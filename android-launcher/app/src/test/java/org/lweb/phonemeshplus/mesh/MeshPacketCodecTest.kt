@@ -2,6 +2,7 @@ package org.lweb.phonemeshplus.mesh
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -18,7 +19,7 @@ class MeshPacketCodecTest {
         )
 
         val raw = packet.encode()
-        assertEquals(16 + packet.payload.size, raw.size)
+        assertEquals(16 + packet.payloadSize, raw.size)
         assertEquals(0x50, raw[0].toInt() and 0xFF)
         assertEquals(0x4D, raw[1].toInt() and 0xFF)
         assertEquals(7, raw[2].toInt() and 0xFF)
@@ -38,6 +39,32 @@ class MeshPacketCodecTest {
     }
 
     @Test
+    fun payloadIsDefensivelyCopiedOnInputAndOutput() {
+        val source = byteArrayOf(1, 2, 3)
+        val packet = MeshPacket(3, 0, PacketType.TEXT, Long.MIN_VALUE, source)
+        source[0] = 99
+        val exposed = packet.payload
+        exposed[1] = 88
+
+        assertArrayEquals(byteArrayOf(1, 2, 3), packet.payload)
+        assertNotSame(exposed, packet.payload)
+    }
+
+    @Test
+    fun supportsMaximumUnsignedPayloadLength() {
+        val payload = ByteArray(MeshPacket.MAX_PAYLOAD_BYTES) { (it and 0xFF).toByte() }
+        val packet = MeshPacket(1, 0, PacketType.TEXT, -1L, payload)
+        val encoded = packet.encode()
+
+        assertEquals(MeshPacket.HEADER_SIZE + 65_535, encoded.size)
+        assertEquals(0xFF, encoded[13].toInt() and 0xFF)
+        assertEquals(0xFF, encoded[14].toInt() and 0xFF)
+        val decoded = MeshPacketCodec.decode(encoded)
+        assertEquals(-1L, decoded.packetId)
+        assertArrayEquals(payload, decoded.payload)
+    }
+
+    @Test
     fun rejectsIncorrectMagicAndTruncatedOrOversizedPayload() {
         val valid = MeshPacket.create(PacketType.TEXT, byteArrayOf(1, 2)).encode()
         val badMagic = valid.copyOf().also { it[0] = 0 }
@@ -53,5 +80,18 @@ class MeshPacketCodecTest {
         val zeroTtl = valid.copyOf().also { it[2] = 0 }
         assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(badType) }
         assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(zeroTtl) }
+    }
+
+    @Test
+    fun rejectsOutOfRangeConstructorValues() {
+        assertThrows(IllegalArgumentException::class.java) {
+            MeshPacket(0, 0, PacketType.TEXT, 1L, byteArrayOf())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            MeshPacket(1, 256, PacketType.TEXT, 1L, byteArrayOf())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            MeshPacket(1, 0, PacketType.TEXT, 1L, byteArrayOf(), flags = 256)
+        }
     }
 }

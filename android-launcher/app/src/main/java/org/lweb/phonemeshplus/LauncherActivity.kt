@@ -17,11 +17,29 @@ class LauncherActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        router = HopRouter(onLocalPacket = { packet ->
-            runOnUiThread {
-                status.text = "Received ${packet.type.name} • hops ${packet.hopCount} • id ${packet.packetId.toULong().toString(16)}"
+        router = HopRouter(
+            onLocalPacket = { packet ->
+                runOnUiThread {
+                    status.text = "Received ${packet.type.name} • hops ${packet.hopCount} • id ${packet.packetId.toULong().toString(16)}"
+                }
+            },
+            onReceiveResult = { transportId, result ->
+                if (result.status == HopRouter.ReceiveStatus.INVALID ||
+                    result.status == HopRouter.ReceiveStatus.LOCAL_DELIVERY_FAILED ||
+                    result.status == HopRouter.ReceiveStatus.RELAY_FAILED ||
+                    result.status == HopRouter.ReceiveStatus.PARTIALLY_RELAYED
+                ) {
+                    runOnUiThread {
+                        status.text = "Ingress $transportId: ${result.status} ${result.error ?: result.failedOn}"
+                    }
+                }
+            },
+            onTransportError = { transportId, error ->
+                runOnUiThread {
+                    status.text = "Transport $transportId error: ${error.message ?: error.javaClass.simpleName}"
+                }
             }
-        })
+        )
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
