@@ -28,7 +28,7 @@ class HopRouter(
     private val transportsLock = Any()
     private val transports = LinkedHashMap<String, MeshTransport>()
     private val seenLock = Any()
-    private val seen = object : LinkedHashMap<Long, Boolean>(dedupCapacity + 1, 0.75f, true) {
+    private val seen = object : LinkedHashMap<Long, Boolean>(minOf(dedupCapacity, 1024), 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>?): Boolean =
             size > dedupCapacity
     }

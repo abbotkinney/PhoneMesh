@@ -5,13 +5,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class HopRouterTest {
-    private class FakeTransport(
+    private open class FakeTransport(
         override val transportId: String,
         private val startFailure: RuntimeException? = null
     ) : MeshTransport {

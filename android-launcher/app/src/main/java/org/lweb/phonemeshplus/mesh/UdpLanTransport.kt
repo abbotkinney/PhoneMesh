@@ -5,7 +5,6 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.SocketException
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -18,7 +17,7 @@ class UdpLanTransport(
     peers: Collection<InetSocketAddress>,
     private val maxDatagramBytes: Int = 65_507
 ) : MeshTransport {
-    private val destinations = CopyOnWriteArrayList<InetSocketAddress>()
+    @Volatile private var destinations: List<InetSocketAddress> = emptyList()
     private val running = AtomicBoolean(false)
     private val lifecycleLock = Any()
     @Volatile private var socket: DatagramSocket? = null
@@ -40,8 +39,9 @@ class UdpLanTransport(
             require(peer.port in 1..65535) { "UDP peer port must be 1..65535: $peer" }
             peer
         }.distinct()
-        destinations.clear()
-        destinations.addAll(validated)
+        // Publish a complete immutable snapshot; send() never observes a
+        // partially-cleared or partially-populated peer list.
+        destinations = validated.toList()
     }
 
     override fun start(
@@ -114,14 +114,14 @@ class UdpLanTransport(
         val packetSnapshot = rawPacket.copyOf()
         val datagramSocket = checkNotNull(socket) { "UDP transport is not started" }
         check(running.get()) { "UDP transport is not running" }
-        val peers = destinations.toList()
+        val peers = destinations
         check(peers.isNotEmpty()) { "No UDP peers configured" }
 
-        val failures = mutableListOf<Pair<InetSocketAddress, IOException>>()
+        val failures = mutableListOf<Pair<InetSocketAddress, Exception>>()
         for (peer in peers) {
             try {
                 datagramSocket.send(DatagramPacket(packetSnapshot, packetSnapshot.size, peer))
-            } catch (error: IOException) {
+            } catch (error: Exception) {
                 failures += peer to error
             }
         }
