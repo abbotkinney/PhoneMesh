@@ -63,22 +63,28 @@ class NearbyConnectionsTransport(
     override fun send(rawPacket: ByteArray): TransportSendResult {
         check(running.get()) { "Nearby transport is not running" }
         require(rawPacket.isNotEmpty()) { "Nearby byte payload must not be empty" }
-        require(rawPacket.size <= ConnectionsClient.MAX_BYTES_DATA_SIZE) {
-            "Packet exceeds Nearby BYTES payload limit"
+        require(rawPacket.size <= minOf(32 * 1024, ConnectionsClient.MAX_BYTES_DATA_SIZE)) {
+            "Packet exceeds PhoneMesh Nearby BYTES limit (32 KiB)"
         }
 
         val destinations = endpoints.toList()
         check(destinations.isNotEmpty()) { "No connected Nearby endpoints" }
 
-        // Nearby returns a Task; acceptedDestinations means submissions were
-        // handed to the SDK. Later asynchronous failures are surfaced through
-        // onTransportError and must not be mistaken for end-to-end delivery.
-        val payload = Payload.fromBytes(rawPacket.copyOf())
+        // A successful API submission is not an end-to-end delivery ACK.
+        // Each endpoint receives its own immutable SDK Payload instance.
+        var accepted = 0
+        val failed = linkedMapOf<String, String>()
         destinations.forEach { endpointId ->
-            client.sendPayload(endpointId, payload)
-                .addOnFailureListener(::reportError)
+            try {
+                client.sendPayload(endpointId, Payload.fromBytes(rawPacket.copyOf()))
+                    .addOnFailureListener(::reportError)
+                accepted++
+            } catch (error: Exception) {
+                failed[endpointId] = error.message ?: error.javaClass.simpleName
+                reportError(error)
+            }
         }
-        return TransportSendResult(acceptedDestinations = destinations.size)
+        return TransportSendResult(acceptedDestinations = accepted, failedDestinations = failed)
     }
 
     override fun close() {
@@ -140,7 +146,11 @@ class NearbyConnectionsTransport(
                 reportError(IllegalArgumentException("Nearby delivered an empty BYTES payload"))
                 return
             }
-            packetHandler?.invoke(bytes.copyOf())
+            try {
+                packetHandler?.invoke(bytes.copyOf())
+            } catch (error: Exception) {
+                reportError(error)
+            }
         }
 
         override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
