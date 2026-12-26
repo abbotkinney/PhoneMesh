@@ -35,9 +35,14 @@ class UdpLanTransport(
 
     override fun start(onRawPacketReceived: (ByteArray) -> Unit) {
         if (!running.compareAndSet(false, true)) return
-        val datagramSocket = DatagramSocket(null).apply {
-            reuseAddress = true
-            bind(InetSocketAddress(bindPort))
+        val datagramSocket = try {
+            DatagramSocket(null).apply {
+                reuseAddress = true
+                bind(InetSocketAddress(bindPort))
+            }
+        } catch (error: Exception) {
+            running.set(false)
+            throw error
         }
         socket = datagramSocket
         receiver = Thread({
@@ -50,7 +55,10 @@ class UdpLanTransport(
                         datagram.offset, datagram.offset + datagram.length
                     ))
                 } catch (error: SocketException) {
-                    if (running.get()) throw error
+                    if (running.get()) {
+                        running.set(false)
+                        throw error
+                    }
                 }
             }
         }, "PhoneMesh-UDP-$transportId").apply {
