@@ -51,17 +51,26 @@ class MeshPacketCodecTest {
     }
 
     @Test
-    fun supportsMaximumUnsignedPayloadLength() {
+    fun supportsMaximumCompletePacketSizeOf32KiB() {
         val payload = ByteArray(MeshPacket.MAX_PAYLOAD_BYTES) { (it and 0xFF).toByte() }
         val packet = MeshPacket(1, 0, PacketType.TEXT, -1L, payload)
         val encoded = packet.encode()
 
-        assertEquals(MeshPacket.HEADER_SIZE + 65_535, encoded.size)
-        assertEquals(0xFF, encoded[13].toInt() and 0xFF)
-        assertEquals(0xFF, encoded[14].toInt() and 0xFF)
+        assertEquals(32_768, encoded.size)
+        assertEquals(0x7F, encoded[13].toInt() and 0xFF)
+        assertEquals(0xF0, encoded[14].toInt() and 0xFF)
         val decoded = MeshPacketCodec.decode(encoded)
         assertEquals(-1L, decoded.packetId)
         assertArrayEquals(payload, decoded.payload)
+    }
+
+    @Test
+    fun rejectsCompletePacketLargerThan32KiB() {
+        assertThrows(IllegalArgumentException::class.java) {
+            MeshPacket(1, 0, PacketType.TEXT, 1L, ByteArray(MeshPacket.MAX_PAYLOAD_BYTES + 1))
+        }
+        val oversized = ByteArray(MeshPacket.MAX_PACKET_BYTES + 1)
+        assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(oversized) }
     }
 
     @Test
@@ -76,7 +85,7 @@ class MeshPacketCodecTest {
     @Test
     fun rejectsUnknownTypesAndZeroTtl() {
         val valid = MeshPacket.create(PacketType.TEXT, byteArrayOf()).encode()
-        val badType = valid.copyOf().also { it[4] = 0x03 }
+        val badType = valid.copyOf().also { it[4] = 0x06 }
         val zeroTtl = valid.copyOf().also { it[2] = 0 }
         assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(badType) }
         assertThrows(IllegalArgumentException::class.java) { MeshPacketCodec.decode(zeroTtl) }

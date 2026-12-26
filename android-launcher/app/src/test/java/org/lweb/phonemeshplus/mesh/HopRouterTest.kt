@@ -99,6 +99,48 @@ class HopRouterTest {
     }
 
     @Test
+    fun duplicatePacketRequestsStoreForwardRetryWithoutRedelivery() {
+        val deferred = mutableListOf<MeshPacket>()
+        val duplicates = mutableListOf<MeshPacket>()
+        val router = HopRouter(
+            onLocalPacket = {},
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> },
+            onRelayDeferred = { deferred += it },
+            onDuplicatePacket = { duplicates += it }
+        )
+        val udp = FakeTransport("udp")
+        router.attach(udp)
+        val packet = MeshPacket(5, 0, PacketType.OPUS_VOICE, 812L, byteArrayOf(1, 2))
+        assertEquals(HopRouter.ReceiveStatus.RELAY_QUEUED, router.receive(packet.encode()).status)
+        assertEquals(HopRouter.ReceiveStatus.DUPLICATE, router.receive(packet.encode()).status)
+        assertEquals(1, duplicates.size)
+        assertEquals(packet.packetId, duplicates.single().packetId)
+        assertEquals(2, deferred.size)
+        assertEquals(4, deferred.first().ttl)
+        assertEquals(1, deferred.first().hopCount)
+        assertEquals(4, deferred.last().ttl)
+    }
+
+    @Test
+    fun deferredOutboundPacketSuppressesItsOwnNetworkEcho() {
+        var localDeliveries = 0
+        var duplicateCallbacks = 0
+        val router = HopRouter(
+            onLocalPacket = { localDeliveries++ },
+            onReceiveResult = { _, _ -> },
+            onTransportError = { _, _ -> },
+            onDuplicatePacket = { duplicateCallbacks++ }
+        )
+        router.attach(FakeTransport("udp"))
+        val packet = MeshPacket(5, 0, PacketType.OPUS_VOICE, 901L, byteArrayOf(4, 5))
+        assertTrue(router.sendDeferred(packet).accepted)
+        assertEquals(HopRouter.ReceiveStatus.DUPLICATE, router.receive(packet.encode(), "udp").status)
+        assertEquals(0, localDeliveries)
+        assertEquals(0, duplicateCallbacks)
+    }
+
+    @Test
     fun ttlOneIsDeliveredButNotRelayed() {
         val router = router()
         val udp = FakeTransport("udp")
@@ -202,6 +244,7 @@ class HopRouterTest {
     @Test
     fun duplicatePacketIsDeliveredOnlyOnceUnderConcurrency() {
         val deliveries = AtomicInteger()
+        val duplicateCallbacks = AtomicInteger()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val router = HopRouter(
@@ -211,7 +254,8 @@ class HopRouterTest {
                 check(release.await(2, TimeUnit.SECONDS))
             },
             onReceiveResult = { _, _ -> },
-            onTransportError = { _, _ -> }
+            onTransportError = { _, _ -> },
+            onDuplicatePacket = { duplicateCallbacks.incrementAndGet() }
         )
         val raw = MeshPacket(2, 0, PacketType.TEXT, 11L, byteArrayOf()).encode()
         val pool = Executors.newFixedThreadPool(2)
@@ -223,6 +267,7 @@ class HopRouterTest {
             release.countDown()
             assertEquals(HopRouter.ReceiveStatus.DELIVERED, first.get(2, TimeUnit.SECONDS).status)
             assertEquals(1, deliveries.get())
+            assertEquals(0, duplicateCallbacks.get())
         } finally {
             release.countDown()
             pool.shutdownNow()
@@ -291,4 +336,78 @@ class HopRouterTest {
         val evicted = router.receive(MeshPacket(2, 0, PacketType.TEXT, 1L, byteArrayOf()).encode())
         assertFalse(evicted.status == HopRouter.ReceiveStatus.DUPLICATE)
     }
+    @Test
+    fun localSendBroadcastsUnmodifiedPacketAndSuppressesLoopback() {
+        val router = router()
+        val nearby = FakeTransport("nearby")
+        val aware = FakeTransport("wifi-aware")
+        router.attach(nearby)
+        router.attach(aware)
+        val packet = MeshPacket(
+            ttl = 6, hopCount = 0, type = PacketType.TEXT,
+            packetId = 9001L, payload = byteArrayOf(4, 5, 6)
+        )
+
+        val result = router.sendLocal(packet)
+
+        assertEquals(listOf("nearby", "wifi-aware"), result.sentOn)
+        assertTrue(result.failedOn.isEmpty())
+        val sent = MeshPacketCodec.decode(nearby.sent.single())
+        assertEquals(packet.ttl, sent.ttl)
+        assertEquals(packet.hopCount, sent.hopCount)
+        assertEquals(packet.packetId, sent.packetId)
+        assertEquals(packet.payload.toList(), sent.payload.toList())
+        assertEquals(
+            HopRouter.ReceiveStatus.DUPLICATE,
+            router.receive(packet.encode(), ingressTransportId = "nearby").status
+        )
+    }
+
+    @Test
+    fun localSendReportsPartialTransportFailure() {
+        val router = router()
+        val working = FakeTransport("nearby")
+        val partial = object : FakeTransport("wifi-aware") {
+            override fun send(rawPacket: ByteArray) =
+                TransportSendResult(0, mapOf("peer-b" to "not reachable"))
+        }
+        router.attach(working)
+        router.attach(partial)
+
+        val result = router.sendLocal(
+            MeshPacket(5, 0, PacketType.TEXT, 9002L, byteArrayOf(1)).also { }
+        )
+
+        assertEquals(listOf("nearby"), result.sentOn)
+        assertEquals("not reachable", result.failedOn["wifi-aware@peer-b"])
+    }
+
+    @Test
+    fun failedLocalSendDoesNotPoisonPacketIdForRetry() {
+        val router = router()
+        val unavailable = object : FakeTransport("offline") {
+            override fun send(rawPacket: ByteArray): TransportSendResult {
+                throw IllegalStateException("radio unavailable")
+            }
+        }
+        router.attach(unavailable)
+        val packet = MeshPacket(4, 0, PacketType.TEXT, 9003L, byteArrayOf(2))
+
+        assertFalse(router.sendLocal(packet).accepted)
+        router.detach("offline")
+        val recovered = FakeTransport("recovered")
+        router.attach(recovered)
+
+        assertEquals(listOf("recovered"), router.sendLocal(packet).sentOn)
+    }
+
+    @Test
+    fun localSendWithoutTransportsReturnsClearError() {
+        val result = router().sendLocal(
+            MeshPacket(4, 0, PacketType.TEXT, 9004L, byteArrayOf())
+        )
+        assertEquals("No transports attached", result.error)
+        assertTrue(result.sentOn.isEmpty())
+    }
+
 }

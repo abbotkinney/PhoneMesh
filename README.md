@@ -1,64 +1,41 @@
-# PhoneMesh+ native Android
+# PhoneMesh
 
-PhoneMesh is a native Android phone-to-phone mesh. The packet/router core is transport-independent: transports carry opaque byte arrays, and the router owns local delivery, duplicate suppression, and forwarding.
+Native Android private voice-note and SOS mesh. Voice notes are the primary communication path. Google Nearby Connections and Android Wi-Fi Aware are separate native peer transports.
 
-## Fixed 16-byte PM preamble
+## Current development branch
 
-| Offset | Bytes | Field |
-|---:|---:|---|
-| 0 | 2 | Magic: `0x50 0x4D` (`PM`) |
-| 2 | 1 | Hop TTL |
-| 3 | 1 | Hop count |
-| 4 | 1 | Packet type: text `0x01`, Opus voice `0x02`, SOS `0xFF` |
-| 5 | 8 | Random packet ID |
-| 13 | 2 | Payload length, big-endian |
-| 15 | 1 | Flags / transport mask |
+feature/complete-phone-mesh — PR #11. This is active implementation work, not a production release.
 
-The payload follows immediately after byte 15. The decoder requires the datagram length to equal exactly `16 + payloadLength`. Packet payloads are defensively copied at the model boundary.
+## Implemented in source
 
-## Implemented in this branch
+- Native OGG/Opus recording and playback: mono, 16 kHz, approximately 10 kbps, up to 15 seconds.
+- Per-contact encrypted voice-note packets using X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 sender signatures.
+- Signed contact identity cards, automatic identity initialization, QR join URI, Android deep-link ingestion, nearby contact-card exchange, and safety-code approval.
+- Contact revocation from the contact list; revoking a contact cancels queued outbound messages and acknowledgements while preserving opaque relay traffic.
+- AES-GCM protection for identity private keys and locally stored voicemail audio using Android Keystore.
+- Seven-day voicemail retention, playback, deletion, and an offline-receipt chime when there is no validated network.
+- SQLite store-and-forward queue, retry scheduling, signed final-recipient delivery receipts, 24-hour ordinary queue expiry, and 12-hour SOS queue expiry.
+- Private encrypted SOS packets to selected trusted contacts, persistent replay tracking, a small 911 dialer fallback, and higher queue priority.
+- Persistent rolling 32 KiB / 20-second PhoneMesh payload budget charged before each destination copy across attached transports, including after service/process restarts.
+- 30-second native heartbeat packets to keep idle peer paths active.
+- First-run tutorial, Venice Sand / Boardwalk Dusk / Pacific Sage themes, custom accent color, and an Android Home launcher intent.
+- Foreground service owns the mesh runtime and durable queue so the Activity can close without intentionally shutting down relaying.
+- Google Nearby Connections byte transport.
+- Wi-Fi Aware discovery/follow-up plus an IPv6 TCP data path for voice-sized packets. Voice/SOS payloads remain end-to-end encrypted.
+- Diagnostics / world-test panel: independently enable/disable each transport, inspect node/run IDs and queue depth, and export payload-free packet logs with SHA-256 hashes and per-destination budget-charge events.
 
-- `MeshPacketCodec`: fixed-layout encode/decode, magic/type/TTL validation, and exact-length enforcement.
-- `HopRouter`: local delivery, bounded 512-ID duplicate suppression, in-flight admission protection, and multi-transport flooding.
-- Forwarding decrements TTL and increments hop count while preserving packet ID, type, flags, and payload.
-- The ingress transport is excluded from relay egress.
-- Egress failures are returned per transport; one failed egress does not prevent attempts on other transports.
-- `MeshTransport`: opaque raw-byte interface with explicit asynchronous transport-error reporting.
-- `UdpLanTransport`: configured-peer UDP transport, startup rollback on bind failure, atomic peer-list replacement, datagram-size enforcement, and per-destination send-submission outcomes. UDP send acceptance is not remote delivery confirmation.
-- `TransportCapabilityNegotiator`: conservative local/peer capability intersection; incompatible or unavailable links are rejected.
-- `TransportSelector`: deterministic candidate filtering and ranking by packet support, payload size, bidirectionality, link quality, latency, and optional low-power preference.
-- Capability data is an adapter contract, not a claim that BLE Coded PHY, Wi-Fi Aware, Wi-Fi Direct, USB CDC, or acoustic hardware is present.
-- Minimal native launcher and Android unit tests.
+## Build
 
-## Not implemented / not verified
+From android-launcher/:
 
-- Concrete BLE (including runtime Bluetooth-version/PHY discovery and peer handshake) adapter.
-- Wi-Fi Aware adapter and peer lifecycle.
-- Wi-Fi Direct peer lifecycle.
-- USB CDC and acoustic adapters.
-- Wiring negotiated capabilities into live transport selection and automatic transport switching.
-- Persistent message storage and seven-day expiry.
-- Opus capture, playback, packetization, and network delivery.
-- SOS presentation.
-- Background/foreground service lifecycle and reliable operation while the UI is closed.
-- A running multi-hop path across physical phones or radios.
+    gradle testDebugUnitTest
+    gradle lintDebug
+    gradle assembleDebug
 
-The launcher currently attaches no transport. A source build or unit-test pass would not prove physical multi-hop operation.
+Earlier source heads passed unit tests, lint, and APK assembly. The latest diagnostics and Wi-Fi Aware data-path changes require CI on the current head. Build success does not establish real radio delivery. The TX budget counts PhoneMesh packet bytes per destination copy; it does not measure hidden SDK, link-layer, or radio retransmission overhead.
 
-## Security boundary
+## Physical acceptance
 
-The 16-byte preamble is a routing format, not an authentication format. A random 64-bit packet ID is only a deduplication key; it does not authenticate a sender, protect payload confidentiality or integrity, or prove that an SOS is legitimate. The current UDP adapter is not encrypted or authenticated. Do not use this build as a life-safety communications system.
+WORLD_TEST_PLAN.md contains the two-phone Nearby voice test, isolated Wi-Fi Aware voice test, three-phone A-to-B-to-C relay test, 32 KiB/20-second budget test, restart/retry tests, and private SOS test. All physical tests remain NOT RUN until performed on actual phones and evidence logs are attached.
 
-Android radio capabilities, permissions, and background-execution behavior vary by device and OS release.
-
-## Build and verification
-
-From `android-launcher/`:
-
-```sh
-gradle testDebugUnitTest
-gradle lintDebug
-gradle assembleDebug
-```
-
-GitHub Actions runs those three checks on `main`. Physical-device tests are a separate requirement and are not replaced by CI.
+Remaining: physical radio tests, remote key-revocation propagation, recovery, and independent security review. Manual local identity rotation is available in Diagnostics. The 911 action only opens the Android dialer; PhoneMesh does not dispatch to emergency services.
