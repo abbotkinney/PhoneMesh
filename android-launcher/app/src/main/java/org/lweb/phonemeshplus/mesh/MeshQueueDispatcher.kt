@@ -6,20 +6,23 @@ import java.util.concurrent.TimeUnit
 
 /** Retries durable packets while routes are available; final-recipient ACKs clear voice outbox rows. */
 class MeshQueueDispatcher(private val store: MeshQueueStore, private val router: HopRouter) : AutoCloseable {
-    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+    @Volatile private var executor: ScheduledExecutorService = newExecutor()
+
+    private fun newExecutor(): ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "PhoneMesh-queue").apply { isDaemon = true }
     }
     @Volatile private var started = false
 
     fun start() {
         if (started) return
+        if (executor.isShutdown) executor = newExecutor()
         started = true
         executor.scheduleWithFixedDelay({ runCatching { drain() } }, 0, 5, TimeUnit.SECONDS)
     }
 
     fun enqueue(packet: MeshPacket, kind: QueueKind, messageId: String? = null, recipientHash: String? = null) {
         store.enqueue(packet, kind, messageId, recipientHash)
-        if (started) executor.execute { runCatching { drain() } }
+        if (started && !executor.isShutdown) runCatching { executor.execute { runCatching { drain() } } }
     }
 
     fun acknowledge(messageId: String, recipientHash: String) { store.acknowledge(messageId, recipientHash) }
