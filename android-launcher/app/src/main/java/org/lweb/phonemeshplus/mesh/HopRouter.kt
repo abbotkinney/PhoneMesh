@@ -26,6 +26,15 @@ class HopRouter(
         val error: String? = null
     )
 
+    data class SendResult(
+        val sentOn: List<String> = emptyList(),
+        val failedOn: Map<String, String> = emptyMap(),
+        val error: String? = null
+    ) {
+        val accepted: Boolean
+            get() = sentOn.isNotEmpty()
+    }
+
     private val transportsLock = Any()
     private val transports = LinkedHashMap<String, MeshTransport>()
     private val seenLock = Any()
@@ -73,6 +82,56 @@ class HopRouter(
             transports.remove(transportId)
         } ?: return
         transport.close()
+    }
+
+    /**
+     * Sends a locally originated packet without changing its TTL or hop count.
+     * The packet ID is entered into the dedup cache before transmission so a
+     * copy that loops back from the mesh is not delivered to the originator.
+     */
+    fun sendLocal(packet: MeshPacket): SendResult {
+        val egress = synchronized(transportsLock) { transports.values.toList() }
+        if (egress.isEmpty()) return SendResult(error = "No transports attached")
+
+        val admissionError = synchronized(seenLock) {
+            if (seen.containsKey(packet.packetId)) {
+                "Packet ID has already been admitted"
+            } else {
+                if (seen.size >= dedupCapacity) {
+                    val completed = seen.entries.firstOrNull { it.value }
+                    if (completed == null) {
+                        return@synchronized "Deduplication cache is full"
+                    }
+                    seen.remove(completed.key)
+                }
+                seen[packet.packetId] = true
+                null
+            }
+        }
+        if (admissionError != null) return SendResult(error = admissionError)
+
+        val raw = packet.encode()
+        val sent = mutableListOf<String>()
+        val failed = linkedMapOf<String, String>()
+        for (transport in egress) {
+            try {
+                val result = transport.send(raw.copyOf())
+                if (result.acceptedDestinations > 0) sent += transport.transportId
+                result.failedDestinations.forEach { (destination, message) ->
+                    failed["${transport.transportId}@$destination"] = message
+                }
+            } catch (error: Exception) {
+                failed[transport.transportId] =
+                    error.message ?: error.javaClass.simpleName
+            }
+        }
+
+        if (sent.isEmpty()) {
+            synchronized(seenLock) {
+                if (seen[packet.packetId] == true) seen.remove(packet.packetId)
+            }
+        }
+        return SendResult(sentOn = sent, failedOn = failed)
     }
 
     fun receive(raw: ByteArray, ingressTransportId: String? = null): ReceiveResult {

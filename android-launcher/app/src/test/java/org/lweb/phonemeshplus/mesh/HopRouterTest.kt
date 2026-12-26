@@ -291,4 +291,78 @@ class HopRouterTest {
         val evicted = router.receive(MeshPacket(2, 0, PacketType.TEXT, 1L, byteArrayOf()).encode())
         assertFalse(evicted.status == HopRouter.ReceiveStatus.DUPLICATE)
     }
+    @Test
+    fun localSendBroadcastsUnmodifiedPacketAndSuppressesLoopback() {
+        val router = router()
+        val nearby = FakeTransport("nearby")
+        val aware = FakeTransport("wifi-aware")
+        router.attach(nearby)
+        router.attach(aware)
+        val packet = MeshPacket(
+            ttl = 6, hopCount = 0, type = PacketType.TEXT,
+            packetId = 9001L, payload = byteArrayOf(4, 5, 6)
+        )
+
+        val result = router.sendLocal(packet)
+
+        assertEquals(listOf("nearby", "wifi-aware"), result.sentOn)
+        assertTrue(result.failedOn.isEmpty())
+        val sent = MeshPacketCodec.decode(nearby.sent.single())
+        assertEquals(packet.ttl, sent.ttl)
+        assertEquals(packet.hopCount, sent.hopCount)
+        assertEquals(packet.packetId, sent.packetId)
+        assertEquals(packet.payload.toList(), sent.payload.toList())
+        assertEquals(
+            HopRouter.ReceiveStatus.DUPLICATE,
+            router.receive(packet.encode(), ingressTransportId = "nearby").status
+        )
+    }
+
+    @Test
+    fun localSendReportsPartialTransportFailure() {
+        val router = router()
+        val working = FakeTransport("nearby")
+        val partial = object : FakeTransport("wifi-aware") {
+            override fun send(rawPacket: ByteArray) =
+                TransportSendResult(0, mapOf("peer-b" to "not reachable"))
+        }
+        router.attach(working)
+        router.attach(partial)
+
+        val result = router.sendLocal(
+            MeshPacket(5, 0, PacketType.TEXT, 9002L, byteArrayOf(1)).also { }
+        )
+
+        assertEquals(listOf("nearby"), result.sentOn)
+        assertEquals("not reachable", result.failedOn["wifi-aware@peer-b"])
+    }
+
+    @Test
+    fun failedLocalSendDoesNotPoisonPacketIdForRetry() {
+        val router = router()
+        val unavailable = object : FakeTransport("offline") {
+            override fun send(rawPacket: ByteArray): TransportSendResult {
+                throw IllegalStateException("radio unavailable")
+            }
+        }
+        router.attach(unavailable)
+        val packet = MeshPacket(4, 0, PacketType.TEXT, 9003L, byteArrayOf(2))
+
+        assertFalse(router.sendLocal(packet).accepted)
+        router.detach("offline")
+        val recovered = FakeTransport("recovered")
+        router.attach(recovered)
+
+        assertEquals(listOf("recovered"), router.sendLocal(packet).sentOn)
+    }
+
+    @Test
+    fun localSendWithoutTransportsReturnsClearError() {
+        val result = router().sendLocal(
+            MeshPacket(4, 0, PacketType.TEXT, 9004L, byteArrayOf())
+        )
+        assertEquals("No transports attached", result.error)
+        assertTrue(result.sentOn.isEmpty())
+    }
+
 }
