@@ -5,8 +5,8 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 
 ## Architecture constraints
 - Native Android.
-- Google Nearby Connections is the selected primary peer transport.
-- Wi-Fi Aware is a separate native transport. Current follow-up messages are small and unreliable; do not use them for voice-sized payloads.
+- Google Nearby Connections is one native peer transport.
+- Wi-Fi Aware is a separate native peer transport with NAN discovery/follow-up and an IPv6 TCP data path. It is not a synonym for Nearby.
 - Relays forward automatically. No manual per-hop action.
 - Keep the transport-independent PhoneMesh packet/router. Do not reintroduce RP13/RP14 frames, codecs, bridges, adapters, or compatibility dependencies.
 - Do not call unit tests a world test.
@@ -27,6 +27,7 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Trusted contacts can be removed/revoked locally.
 - Voice and SOS payloads are encrypted per recipient with X25519, HKDF-SHA256, ChaCha20-Poly1305, and Ed25519 signatures.
 - Identity private keys and local voicemail audio are encrypted with Android Keystore AES-GCM.
+- Wi-Fi Aware data paths are currently open at the link layer; PhoneMesh voice/SOS payloads remain end-to-end encrypted at the application layer.
 - Key rotation, remote revocation propagation, recovery, and independent security review remain required.
 
 ## Queue and retention
@@ -35,7 +36,7 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Voicemail audio expires after seven days.
 - Queue retries after transport failure and retries accepted outbound packets until a signed final-recipient receipt arrives.
 - SOS replay IDs are persisted for the 12-hour SOS retention window.
-- A foreground service now owns transports and the durable queue independently of the Activity. Physical background/process-restart verification remains required.
+- A foreground service owns transports and the durable queue independently of the Activity. Physical background/process-restart verification remains required.
 
 ## SOS
 - SOS is a small, ordinary UI action, not an oversized emergency button.
@@ -52,14 +53,14 @@ PhoneMesh began as a private SOS system and is intended to provide real phone-to
 - Activity is available from the Android launcher and can be selected as the Home app.
 
 ## Current source implementation status
-Source on feature/complete-phone-mesh includes the items above except the items explicitly listed as remaining. The latest foreground-service refactor and heartbeat/contact-revocation changes still require CI on the latest branch head. Even after CI passes, no physical radio or multi-hop claim is valid until device tests are run.
+Source on feature/complete-phone-mesh includes the items above except the items explicitly listed as remaining. The Wi-Fi Aware data-path implementation is new source and must pass CI and physical device tests before it is considered operational. Even after CI passes, no physical radio or multi-hop claim is valid until device tests are run.
 
 ## Remaining completion gates
 1. Pass unit tests, lint, and debug APK assembly on the latest commit.
-2. Test two physical Android phones with cellular service disabled: discovery, QR pairing, trust approval, voice recording, encrypted delivery, playback, and signed receipt.
-3. Test three physical phones A-to-B-to-C with direct A-to-C connectivity disabled. Verify B automatically relays and C plays the voice note.
-4. Test interruption/recovery, queue persistence, retransmission, duplicate handling, retention, SOS replay rejection, foreground service operation, and process restart.
-5. Capture packet logs and verify the 32 KiB complete-bundle cap and rolling 32 KiB/20-second PhoneMesh payload budget across destination copies.
-6. Independently test Wi-Fi Aware. Nearby success does not count as Wi-Fi Aware success.
+2. Test two physical Android phones with cellular service disabled: Nearby discovery, QR pairing, trust approval, voice recording, encrypted delivery, playback, and signed receipt.
+3. Independently test Wi-Fi Aware data-path setup and voice transfer between two physical devices.
+4. Test three physical phones A-to-B-to-C with direct A-to-C connectivity disabled. Verify B automatically relays and C plays the voice note.
+5. Test interruption/recovery, queue persistence, retransmission, duplicate handling, retention, SOS replay rejection, foreground service operation, and process restart.
+6. Capture packet logs and verify the 32 KiB complete-bundle cap and rolling 32 KiB/20-second PhoneMesh payload budget across destination copies.
 7. Complete key rotation/revocation/recovery, permission/background/battery testing, and independent security review.
 8. Preserve raw logs, phone models, Android versions, timestamps, packet hashes, and APK hashes for every world-test run.

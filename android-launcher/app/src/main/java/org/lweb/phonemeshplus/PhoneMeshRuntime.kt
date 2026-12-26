@@ -106,7 +106,7 @@ class PhoneMeshRuntime private constructor(context: Context) {
         if (app.packageManager.hasSystemFeature("android.hardware.wifi.aware")) {
             try {
                 if (transportManager.activeTransportIds().none { it == "android-wifi-aware" }) {
-                    transportManager.attach(WifiAwareTransport(app))
+                    transportManager.attach(WifiAwareTransport(app, localNodeHash = identity.nodeHash()))
                 }
             } catch (error: Exception) {
                 emit(PhoneMeshEvent.Status("Wi-Fi Aware unavailable • ${error.message}"))
