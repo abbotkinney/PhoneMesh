@@ -11,8 +11,8 @@ android {
         applicationId = "org.lweb.phonemeshplus"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-native"
+        versionCode = 2
+        versionName = "0.2.0-native-nearby"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -33,6 +33,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.10.0")
+    implementation("com.google.android.gms:play-services-nearby:19.5.1")
 
     testImplementation("junit:junit:4.13.2")
 }
